@@ -1,0 +1,6 @@
+{
+  "name": "VoxelQuest",
+  "description": "A 3D voxel sandbox adventure game featuring infinite procedural biomes, survival and creative modes, crafting, dungeons, bosses, multiplayer worlds, and AI worldbuilding.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
