@@ -1503,6 +1503,19 @@ class GameSimulation(
 
     fun buildRenderSnapshot(settings: GameSettings): VoxelGLRenderer.RenderSnapshot {
         val held = getHeldItem()
+        val armor = _hudState.value.equippedArmor
+        val armorHex = armor?.tintHex ?: 0xFF475569L
+        val armorAccent = when (armor?.id) {
+            "guardian_armor" -> 0xFFFDE047L
+            "jungle_armor" -> 0xFF86EFACL
+            "frozen_crown" -> 0xFFE0F2FEL
+            "ocean_armor" -> 0xFF5EEAD4L
+            "flame_armor" -> 0xFFFACC15L
+            "dark_armor" -> 0xFFC084FCL
+            "void_armor" -> 0xFFF472B6L
+            "diamond_armor" -> 0xFFBAE6FDL
+            else -> 0xFF38BDF8L
+        }
         val heldIsTool = held == null ||
             held.category == ItemCategory.PICKAXE ||
             held.category == ItemCategory.SWORD ||
@@ -1529,6 +1542,9 @@ class GameSimulation(
             swingProgress = swingAnim,
             heldItemColorHex = held?.tintHex ?: 0xFF22D3EEL,
             heldIsWeaponOrTool = heldIsTool,
+            heldItemCategory = held?.category ?: ItemCategory.SWORD,
+            armorColorHex = armorHex,
+            armorAccentHex = armorAccent,
             heroAnim = HeroAnimState(
                 stance = stance,
                 isSprinting = isSprinting && stance == PlayerStance.STANDING,

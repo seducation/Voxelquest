@@ -5,6 +5,7 @@ import android.opengl.Matrix
 import com.example.game.CreatureEntity
 import com.example.game.CreatureKind
 import com.example.game.DroppedItemEntity
+import com.example.game.ItemCategory
 import com.example.game.RemotePlayerAvatar
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -319,12 +320,14 @@ class EntityRenderer {
         animTime: Float,
         walkAmount: Float,
         swingProgress: Float,
-        armorColor: Long = 0xFF334155L,
+        armorColor: Long = 0xFF475569L,
         accentColor: Long = 0xFF38BDF8L,
         weaponColor: Long = 0xFF22D3EEL,
         lightLevel: Float = 1.0f,
-        hero: com.example.game.HeroAnimState = com.example.game.HeroAnimState()
+        hero: com.example.game.HeroAnimState = com.example.game.HeroAnimState(),
+        heldCategory: ItemCategory = ItemCategory.SWORD
     ) {
+        val lit = lightLevel.coerceIn(0.56f, 1.0f)
         val sprintWeight = if (hero.isSprinting) (walkAmount - 0.6f).coerceIn(0f, 1f) else 0f
         val walkFreq = if (hero.isSprinting) 9.4f else 6.6f
         val walkAmp = if (hero.isSprinting) 42f else 28f
@@ -345,9 +348,10 @@ class EntityRenderer {
 
         val hitFlash = hurt > 0.35f
         val effArmor = if (hitFlash) 0xFFEF4444L else armorColor
-        val darkSteel = if (hitFlash) 0xFF991B1BL else 0xFF1E293BL
+        val darkSteel = if (hitFlash) 0xFF991B1BL else 0xFF334155L
         val trimGold = 0xFFF59E0BL
-        val bootColor = 0xFF0F172AL
+        val bootColor = 0xFF1E293BL
+        val lightLevel = lit
 
         // Pelvis world height & tilt
         val pelvisY = 0.72f - 0.25f * cBlend - 0.50f * pBlend - 0.16f * landSquash + swimBob + walkBob
@@ -467,9 +471,9 @@ class EntityRenderer {
         drawArticulatedArm(vp, torsoMatrix, -0.36f, 0.64f, leftArmPitch, leftArmRoll, effArmor, darkSteel, lightLevel)
         val rightArmMtx = drawArticulatedArm(vp, torsoMatrix, 0.36f, 0.64f, rightArmPitch, rightArmRoll, effArmor, darkSteel, lightLevel)
 
-        // Hide or tuck sword gently while climbing so hands grab rungs cleanly, show full blade otherwise
+        // Hide or tuck weapon gently while climbing so hands grab rungs cleanly, show full held item otherwise
         if (clBlend < 0.65f) {
-            drawSwordOnArmMatrix(vp, rightArmMtx, weaponColor, trimGold, lightLevel)
+            drawHeldItemOnArmMatrix(vp, rightArmMtx, heldCategory, weaponColor, trimGold, lightLevel)
         }
     }
 
@@ -529,23 +533,41 @@ class EntityRenderer {
         return armMtx
     }
 
-    private fun drawSwordOnArmMatrix(
+    private fun drawHeldItemOnArmMatrix(
         vp: FloatArray,
         armMtx: FloatArray,
-        bladeColor: Long,
+        category: ItemCategory,
+        itemColor: Long,
         guardColor: Long,
         lightLevel: Float
     ) {
-        val swordBase = FloatArray(16)
+        val base = FloatArray(16)
         Matrix.setIdentityM(tempMatrix, 0)
         Matrix.translateM(tempMatrix, 0, 0f, -0.54f, 0.14f)
         Matrix.rotateM(tempMatrix, 0, 52f, 1f, 0f, 0f)
-        Matrix.multiplyMM(swordBase, 0, armMtx, 0, tempMatrix, 0)
+        Matrix.multiplyMM(base, 0, armMtx, 0, tempMatrix, 0)
 
-        drawMatrixBox(vp, swordBase, 0f, -0.14f, 0f, 0.06f, 0.28f, 0.06f, 0f, 0f, 0xFF1E293BL, lightLevel)
-        drawMatrixBox(vp, swordBase, 0f, 0.02f, 0f, 0.28f, 0.07f, 0.09f, 0f, 0f, guardColor, lightLevel)
-        drawMatrixBox(vp, swordBase, 0f, 0.52f, 0f, 0.11f, 0.94f, 0.045f, 0f, 0f, bladeColor, 1.0f)
-        drawMatrixBox(vp, swordBase, 0f, 0.54f, 0f, 0.05f, 0.88f, 0.06f, 0f, 0f, 0xFFFFFFFFL, 1.0f)
+        when (category) {
+            ItemCategory.PICKAXE -> {
+                drawMatrixBox(vp, base, 0f, 0.22f, 0f, 0.07f, 0.78f, 0.07f, 0f, 0f, 0xFF8A5A36L, lightLevel)
+                drawMatrixBox(vp, base, 0f, 0.58f, 0f, 0.56f, 0.12f, 0.11f, 0f, 0f, itemColor, 1.0f)
+                drawMatrixBox(vp, base, -0.24f, 0.52f, 0f, 0.12f, 0.14f, 0.10f, 0f, 22f, itemColor, 1.0f)
+                drawMatrixBox(vp, base, 0.24f, 0.52f, 0f, 0.12f, 0.14f, 0.10f, 0f, -22f, itemColor, 1.0f)
+            }
+            ItemCategory.RANGED -> {
+                drawMatrixBox(vp, base, 0f, 0.26f, 0f, 0.07f, 0.96f, 0.07f, 0f, 0f, itemColor, 1.0f)
+                drawMatrixBox(vp, base, 0f, 0.78f, 0f, 0.20f, 0.20f, 0.20f, 0f, 0f, 0xFFF8FAFC, 1.0f)
+            }
+            ItemCategory.BLOCK, ItemCategory.FOOD, ItemCategory.MATERIAL, ItemCategory.ARMOR, ItemCategory.KEY -> {
+                drawMatrixBox(vp, base, 0f, 0.06f, 0.06f, 0.30f, 0.30f, 0.30f, 15f, 15f, itemColor, 1.0f)
+            }
+            else -> {
+                drawMatrixBox(vp, base, 0f, -0.14f, 0f, 0.06f, 0.28f, 0.06f, 0f, 0f, 0xFF334155L, lightLevel)
+                drawMatrixBox(vp, base, 0f, 0.02f, 0f, 0.28f, 0.07f, 0.09f, 0f, 0f, guardColor, 1.0f)
+                drawMatrixBox(vp, base, 0f, 0.52f, 0f, 0.12f, 0.94f, 0.05f, 0f, 0f, itemColor, 1.0f)
+                drawMatrixBox(vp, base, 0f, 0.54f, 0f, 0.05f, 0.88f, 0.065f, 0f, 0f, 0xFFFFFFFFL, 1.0f)
+            }
+        }
     }
 
     private fun drawMatrixBox(
@@ -574,9 +596,12 @@ class EntityRenderer {
         swingProgress: Float,
         bobPhase: Float,
         lightLevel: Float,
-        hero: com.example.game.HeroAnimState = com.example.game.HeroAnimState()
+        hero: com.example.game.HeroAnimState = com.example.game.HeroAnimState(),
+        heldCategory: ItemCategory = if (isWeaponOrTool) ItemCategory.SWORD else ItemCategory.BLOCK,
+        armorColor: Long = 0xFF475569L
     ) {
         GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)
+        val effLight = lightLevel.coerceIn(0.62f, 1.0f)
         val swingRad = sin(swingProgress * Math.PI.toFloat())
         val useRad = sin(hero.useProgress * Math.PI.toFloat())
         val emoteRad = sin(hero.emoteProgress * Math.PI.toFloat())
@@ -589,21 +614,19 @@ class EntityRenderer {
         if (hero.climbBlend > 0.25f) {
             val climbLeft = sin(hero.climbPhase) * 0.18f * hero.climbBlend
             val climbRight = -sin(hero.climbPhase) * 0.18f * hero.climbBlend
-            // Left climbing hand
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, -0.42f, -0.22f + climbLeft, -0.78f)
             Matrix.rotateM(modelMatrix, 0, -58f + climbLeft * 90f, 1f, 0f, 0f)
             Matrix.scaleM(modelMatrix, 0, 0.15f, 0.15f, 0.52f)
             Matrix.multiplyMM(mvpMatrix, 0, projMatrix, 0, modelMatrix, 0)
-            uploadColorAndDraw(0xFF334155L, lightLevel)
+            uploadColorAndDraw(armorColor, effLight)
 
-            // Right climbing hand
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, 0.42f, -0.22f + climbRight, -0.78f)
             Matrix.rotateM(modelMatrix, 0, -58f + climbRight * 90f, 1f, 0f, 0f)
             Matrix.scaleM(modelMatrix, 0, 0.15f, 0.15f, 0.52f)
             Matrix.multiplyMM(mvpMatrix, 0, projMatrix, 0, modelMatrix, 0)
-            uploadColorAndDraw(0xFF334155L, lightLevel)
+            uploadColorAndDraw(armorColor, effLight)
             return
         }
 
@@ -616,7 +639,7 @@ class EntityRenderer {
             Matrix.rotateM(modelMatrix, 0, wave, 0f, 0f, 1f)
             Matrix.scaleM(modelMatrix, 0, 0.15f, 0.15f, 0.52f)
             Matrix.multiplyMM(mvpMatrix, 0, projMatrix, 0, modelMatrix, 0)
-            uploadColorAndDraw(0xFF38BDF8L, lightLevel)
+            uploadColorAndDraw(0xFF38BDF8L, effLight)
         }
 
         // Right armored forearm in bottom-right corner
@@ -631,25 +654,38 @@ class EntityRenderer {
         Matrix.rotateM(modelMatrix, 0, -18f + swingRad * 26f + hero.proneBlend * 14f, 0f, 1f, 0f)
         Matrix.scaleM(modelMatrix, 0, 0.16f, 0.16f, 0.56f)
         Matrix.multiplyMM(mvpMatrix, 0, projMatrix, 0, modelMatrix, 0)
-        uploadColorAndDraw(0xFF334155L, lightLevel)
+        uploadColorAndDraw(armorColor, effLight)
 
-        // Held voxel blade or block
-        Matrix.setIdentityM(modelMatrix, 0)
+        // Held voxel weapon, pickaxe, staff/bow, or block/gear in 1st person
+        val heldAnchor = FloatArray(16)
+        Matrix.setIdentityM(heldAnchor, 0)
         Matrix.translateM(
-            modelMatrix, 0,
+            heldAnchor, 0,
             0.44f + bobX - swingRad * 0.30f - useRad * 0.20f,
             -0.22f + bobY - swingRad * 0.12f + useRad * 0.18f + emoteRad * 0.24f,
             -0.96f
         )
-        Matrix.rotateM(modelMatrix, 0, -16f - swingRad * 64f - swimTilt, 1f, 0f, 0f)
-        Matrix.rotateM(modelMatrix, 0, 12f + swingRad * 25f + emoteRad * 18f, 0f, 0f, 1f)
-        if (isWeaponOrTool) {
-            Matrix.scaleM(modelMatrix, 0, 0.07f, 0.48f, 0.07f)
-        } else {
-            Matrix.scaleM(modelMatrix, 0, 0.24f, 0.24f, 0.24f)
+        Matrix.rotateM(heldAnchor, 0, -16f - swingRad * 64f - swimTilt, 1f, 0f, 0f)
+        Matrix.rotateM(heldAnchor, 0, 12f + swingRad * 25f + emoteRad * 18f, 0f, 0f, 1f)
+
+        when (heldCategory) {
+            ItemCategory.PICKAXE -> {
+                drawMatrixBox(projMatrix, heldAnchor, 0f, 0f, 0f, 0.055f, 0.44f, 0.055f, 0f, 0f, 0xFF8A5A36L, effLight)
+                drawMatrixBox(projMatrix, heldAnchor, 0f, 0.22f, 0f, 0.34f, 0.08f, 0.07f, 0f, 0f, itemColor, 1.0f)
+            }
+            ItemCategory.RANGED -> {
+                drawMatrixBox(projMatrix, heldAnchor, 0f, 0f, 0f, 0.06f, 0.52f, 0.06f, 0f, 0f, itemColor, 1.0f)
+                drawMatrixBox(projMatrix, heldAnchor, 0f, 0.28f, 0f, 0.14f, 0.14f, 0.14f, 0f, 0f, 0xFFF8FAFC, 1.0f)
+            }
+            ItemCategory.SWORD -> {
+                drawMatrixBox(projMatrix, heldAnchor, 0f, -0.18f, 0f, 0.18f, 0.05f, 0.07f, 0f, 0f, 0xFFF59E0BL, 1.0f)
+                drawMatrixBox(projMatrix, heldAnchor, 0f, 0.08f, 0f, 0.085f, 0.50f, 0.045f, 0f, 0f, itemColor, 1.0f)
+                drawMatrixBox(projMatrix, heldAnchor, 0f, 0.10f, 0f, 0.035f, 0.46f, 0.06f, 0f, 0f, 0xFFFFFFFFL, 1.0f)
+            }
+            else -> {
+                drawMatrixBox(projMatrix, heldAnchor, 0f, 0f, 0f, 0.25f, 0.25f, 0.25f, 18f, 22f, itemColor, 1.0f)
+            }
         }
-        Matrix.multiplyMM(mvpMatrix, 0, projMatrix, 0, modelMatrix, 0)
-        uploadColorAndDraw(itemColor, if (isWeaponOrTool) 1.0f else lightLevel)
     }
 
     fun drawSolidCube(
@@ -744,12 +780,12 @@ class EntityRenderer {
             v(x0, y0, z0); v(x1, y1, z1); v(x2, y2, z2)
             v(x0, y0, z0); v(x2, y2, z2); v(x3, y3, z3)
         }
-        quad(-h, h, -h, -h, h, h, h, h, h, h, h, -h, 1.0f) // +Y
-        quad(-h, -h, -h, h, -h, -h, h, -h, h, -h, -h, h, 0.58f) // -Y
-        quad(-h, -h, h, h, -h, h, h, h, h, -h, h, h, 0.85f) // +Z
-        quad(h, -h, -h, -h, -h, -h, -h, h, -h, h, h, -h, 0.85f) // -Z
-        quad(h, -h, h, h, -h, -h, h, h, -h, h, h, h, 0.72f) // +X
-        quad(-h, -h, -h, -h, -h, h, -h, h, h, -h, h, -h, 0.72f) // -X
+        quad(-h, h, -h, -h, h, h, h, h, h, h, h, -h, 1.04f) // +Y
+        quad(-h, -h, -h, h, -h, -h, h, -h, h, -h, -h, h, 0.68f) // -Y
+        quad(-h, -h, h, h, -h, h, h, h, h, -h, h, h, 0.92f) // +Z
+        quad(h, -h, -h, -h, -h, -h, -h, h, -h, h, h, -h, 0.86f) // -Z
+        quad(h, -h, h, h, -h, -h, h, h, -h, h, h, h, 0.80f) // +X
+        quad(-h, -h, -h, -h, -h, h, -h, h, h, -h, h, -h, 0.84f) // -X
         return list.toFloatArray()
     }
 

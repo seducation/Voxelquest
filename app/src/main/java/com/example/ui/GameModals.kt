@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -64,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.ImageSizeOption
@@ -222,105 +226,441 @@ private fun InventoryModalContent(hud: HudState, sim: GameSimulation) {
     var selectedSlotIdx by remember { mutableStateOf<Int?>(null) }
     var tabIndex by remember { mutableIntStateOf(0) }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (hud.gameMode == GameMode.CREATIVE) {
-            TabRow(selectedTabIndex = tabIndex) {
-                Tab(selected = tabIndex == 0, onClick = { tabIndex = 0 }, text = { Text("Backpack") })
-                Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("Creative Catalog") })
-            }
-        }
+    val activeHeldItem = hud.hotbar.getOrNull(hud.selectedSlot)?.item
+    val inspectedItem = selectedSlotIdx?.let { hud.inventory.getOrNull(it)?.item } ?: activeHeldItem
 
-        // Armor & Quick Stats
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(SlateSurfaceElevated)
-                .padding(10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Armor: ${hud.equippedArmor?.displayName ?: "None"} (${(hud.armorDefense * 100).toInt()}% Def)",
-                style = MaterialTheme.typography.bodyMedium,
-                color = VoxelCyan
-            )
-            Text(
-                text = if (selectedSlotIdx != null) "Tap destination slot to move" else "Tap slot to move/equip",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 520.dp
 
-        if (tabIndex == 0) {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 64.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.weight(1f)
+        if (isWide) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(36) { idx ->
-                    val slot = hud.inventory.getOrNull(idx)
-                    val isSel = selectedSlotIdx == idx
-                    ItemSlotTile(
-                        slot = slot,
-                        isSelected = isSel,
-                        labelPrefix = if (idx < 9) "${idx + 1}" else null,
-                        onClick = {
-                            val first = selectedSlotIdx
-                            if (first == null) {
-                                if (slot?.item?.category == ItemCategory.ARMOR) {
-                                    sim.equipArmor(slot.item)
-                                } else {
-                                    selectedSlotIdx = idx
-                                }
-                            } else {
-                                sim.moveInventorySlot(first, idx)
-                                selectedSlotIdx = null
-                            }
+                // Left Pane: 360° 3D Hero & Equipped Gear Preview
+                HeroGearPreviewCard(
+                    hud = hud,
+                    heldItem = activeHeldItem,
+                    inspectedItem = inspectedItem,
+                    modifier = Modifier.width(196.dp).fillMaxHeight()
+                )
+
+                // Right Pane: Tabs + Grid
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (hud.gameMode == GameMode.CREATIVE) {
+                        TabRow(selectedTabIndex = tabIndex) {
+                            Tab(selected = tabIndex == 0, onClick = { tabIndex = 0 }, text = { Text("Backpack") })
+                            Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("Creative Catalog") })
                         }
+                    }
+
+                    InventoryInstructionStrip(selectedSlotIdx = selectedSlotIdx, inspectedItem = inspectedItem)
+
+                    InventoryGridArea(
+                        tabIndex = tabIndex,
+                        hud = hud,
+                        sim = sim,
+                        selectedSlotIdx = selectedSlotIdx,
+                        onSelectSlot = { selectedSlotIdx = it },
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 86.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.weight(1f)
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(ItemRegistry.ALL_ITEMS, key = { it.id }) { item ->
-                    Card(
-                        modifier = Modifier
-                            .height(74.dp)
-                            .clickable { sim.grantCreativeItem(item) }
-                            .testTag("creative_item_${item.id}"),
-                        colors = CardDefaults.cardColors(containerColor = SlateSurfaceElevated),
-                        border = BorderStroke(1.dp, Color(item.rarity.colorHex).copy(alpha = 0.65f))
+                if (hud.gameMode == GameMode.CREATIVE) {
+                    TabRow(selectedTabIndex = tabIndex) {
+                        Tab(selected = tabIndex == 0, onClick = { tabIndex = 0 }, text = { Text("Backpack") })
+                        Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("Creative Catalog") })
+                    }
+                }
+
+                // Compact top 3D Hero & Gear strip for portrait screens
+                CompactHeroGearStrip(
+                    hud = hud,
+                    heldItem = activeHeldItem,
+                    inspectedItem = inspectedItem,
+                    selectedSlotIdx = selectedSlotIdx
+                )
+
+                InventoryGridArea(
+                    tabIndex = tabIndex,
+                    hud = hud,
+                    sim = sim,
+                    selectedSlotIdx = selectedSlotIdx,
+                    onSelectSlot = { selectedSlotIdx = it },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroGearPreviewCard(
+    hud: HudState,
+    heldItem: GameItem?,
+    inspectedItem: GameItem?,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = SlateSurfaceElevated),
+        border = BorderStroke(1.5.dp, SlateBorder)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "3D HERO & GEAR",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = VoxelAmber,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Drag 360°",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VoxelCyan
+                )
+            }
+
+            VoxelHeroGearPreview(
+                equippedArmor = hud.equippedArmor,
+                heldItem = heldItem,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .border(1.dp, SlateBorder, RoundedCornerShape(8.dp))
+                    .testTag("inventory_3d_hero_preview")
+            )
+
+            // Equipped Armor display row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(SlateSurface)
+                    .border(
+                        1.dp,
+                        hud.equippedArmor?.let { Color(it.rarity.colorHex).copy(alpha = 0.7f) } ?: SlateBorder,
+                        RoundedCornerShape(8.dp)
+                    )
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF0F172A)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (hud.equippedArmor != null) {
+                        VoxelItemIcon(item = hud.equippedArmor, modifier = Modifier.size(26.dp))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = "Default Armor",
+                            tint = VoxelCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = hud.equippedArmor?.displayName ?: "Starter Knight Plate",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Defense: ${(hud.armorDefense * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VoxelCyan
+                    )
+                }
+            }
+
+            // Active / Selected Item inspection badge
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(SlateSurface)
+                    .border(1.dp, SlateBorder, RoundedCornerShape(8.dp))
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF0F172A)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (inspectedItem != null) {
+                        VoxelItemIcon(item = inspectedItem, modifier = Modifier.size(26.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = inspectedItem?.displayName ?: "Empty Hand",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = inspectedItem?.let { Color(it.rarity.colorHex) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = itemStatsSummary(inspectedItem),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactHeroGearStrip(
+    hud: HudState,
+    heldItem: GameItem?,
+    inspectedItem: GameItem?,
+    selectedSlotIdx: Int?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(138.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(SlateSurfaceElevated)
+            .border(1.dp, SlateBorder, RoundedCornerShape(10.dp))
+            .padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        VoxelHeroGearPreview(
+            equippedArmor = hud.equippedArmor,
+            heldItem = heldItem,
+            modifier = Modifier
+                .width(110.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(8.dp))
+                .border(1.dp, SlateBorder, RoundedCornerShape(8.dp))
+                .testTag("inventory_3d_hero_preview")
+        )
+
+        Column(
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF0F172A)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (hud.equippedArmor != null) {
+                        VoxelItemIcon(item = hud.equippedArmor, modifier = Modifier.size(24.dp))
+                    } else {
+                        Icon(Icons.Default.Shield, contentDescription = "Armor", tint = VoxelCyan, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = hud.equippedArmor?.displayName ?: "Starter Knight Plate",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VoxelCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Defense ${(hud.armorDefense * 100).toInt()}% • Drag 3D model",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF0F172A)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (inspectedItem != null) {
+                        VoxelItemIcon(item = inspectedItem, modifier = Modifier.size(24.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = inspectedItem?.displayName ?: "No Item Selected",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = inspectedItem?.let { Color(it.rarity.colorHex) } ?: Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (selectedSlotIdx != null) "Tap destination slot to move" else itemStatsSummary(inspectedItem),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selectedSlotIdx != null) VoxelAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InventoryInstructionStrip(selectedSlotIdx: Int?, inspectedItem: GameItem?) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(SlateSurfaceElevated)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = if (inspectedItem != null) "${inspectedItem.displayName} • ${itemStatsSummary(inspectedItem)}" else "Backpack (Slots 1-9 = Hotbar)",
+            style = MaterialTheme.typography.labelMedium,
+            color = inspectedItem?.let { Color(it.rarity.colorHex) } ?: VoxelCyan,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = if (selectedSlotIdx != null) "Tap destination slot" else "Tap slot to move/equip",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selectedSlotIdx != null) VoxelAmber else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun InventoryGridArea(
+    tabIndex: Int,
+    hud: HudState,
+    sim: GameSimulation,
+    selectedSlotIdx: Int?,
+    onSelectSlot: (Int?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (tabIndex == 0) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 68.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = modifier
+        ) {
+            items(36) { idx ->
+                val slot = hud.inventory.getOrNull(idx)
+                val isSel = selectedSlotIdx == idx
+                ItemSlotTile(
+                    slot = slot,
+                    isSelected = isSel,
+                    labelPrefix = if (idx < 9) "${idx + 1}" else null,
+                    onClick = {
+                        val first = selectedSlotIdx
+                        if (first == null) {
+                            if (slot?.item?.category == ItemCategory.ARMOR) {
+                                sim.equipArmor(slot.item)
+                            } else {
+                                onSelectSlot(idx)
+                            }
+                        } else {
+                            sim.moveInventorySlot(first, idx)
+                            onSelectSlot(null)
+                        }
+                    }
+                )
+            }
+        }
+    } else {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 90.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = modifier
+        ) {
+            items(ItemRegistry.ALL_ITEMS, key = { it.id }) { item ->
+                Card(
+                    modifier = Modifier
+                        .height(86.dp)
+                        .clickable { sim.grantCreativeItem(item) }
+                        .testTag("creative_item_${item.id}"),
+                    colors = CardDefaults.cardColors(containerColor = SlateSurfaceElevated),
+                    border = BorderStroke(1.dp, Color(item.rarity.colorHex).copy(alpha = 0.7f))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(6.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(6.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFF0F172A)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(item.tintHex))
-                            )
-                            Text(
-                                text = item.displayName,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                            VoxelItemIcon(
+                                item = item,
+                                modifier = Modifier.size(32.dp)
                             )
                         }
+                        Text(
+                            text = item.displayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
         }
     }
+}
+
+private fun itemStatsSummary(item: GameItem?): String = when {
+    item == null -> "Tap a slot or select hotbar"
+    item.category == ItemCategory.ARMOR -> "Tap to equip • +${(item.defenseBonus * 100).toInt()}% Defense"
+    item.category == ItemCategory.SWORD || item.category == ItemCategory.RANGED -> "Damage ${item.attackDamage.toInt()} • ${item.rarity.displayName}"
+    item.category == ItemCategory.PICKAXE -> "Mining Power ${item.miningPower}x"
+    item.category == ItemCategory.FOOD -> "Restores +${item.hungerRestore.toInt()} Food"
+    item.category == ItemCategory.BLOCK -> "Placeable Block • ${item.rarity.displayName}"
+    item.category == ItemCategory.KEY -> "Unlocks Boss Vault"
+    else -> "${item.rarity.displayName} Material"
 }
 
 @Composable
@@ -343,12 +683,19 @@ private fun CraftingModalContent(hud: HudState, sim: GameSimulation) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(recipe.output.tintHex))
-                        )
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF0F172A))
+                                .border(1.dp, Color(recipe.output.rarity.colorHex).copy(alpha = 0.65f), RoundedCornerShape(8.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VoxelItemIcon(
+                                item = recipe.output,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
                         Spacer(Modifier.width(10.dp))
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "${recipe.outputCount}x ${recipe.output.displayName}",
                                 style = MaterialTheme.typography.titleMedium,
@@ -400,9 +747,35 @@ private fun FurnaceModalContent(hud: HudState, sim: GameSimulation) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${recipe.input.displayName} → ${recipe.output.displayName}", style = MaterialTheme.typography.titleMedium)
-                            Text("In stock: $countIn", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF0F172A)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                VoxelItemIcon(item = recipe.input, modifier = Modifier.size(28.dp))
+                            }
+                            Text("→", color = VoxelAmber, fontWeight = FontWeight.Bold)
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF0F172A))
+                                    .border(1.dp, Color(recipe.output.rarity.colorHex).copy(alpha = 0.6f), RoundedCornerShape(6.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                VoxelItemIcon(item = recipe.output, modifier = Modifier.size(28.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${recipe.input.displayName} → ${recipe.output.displayName}", style = MaterialTheme.typography.titleMedium)
+                                Text("In stock: $countIn", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                         Button(
                             onClick = { sim.smeltItem(recipe) },
@@ -871,14 +1244,15 @@ fun ItemSlotTile(
 ) {
     val borderColor = when {
         isSelected -> VoxelAmber
-        slot != null -> Color(slot.item.rarity.colorHex).copy(alpha = 0.6f)
+        slot != null -> Color(slot.item.rarity.colorHex).copy(alpha = 0.72f)
         else -> SlateBorder
     }
     Box(
         modifier = Modifier
-            .size(62.dp)
+            .fillMaxWidth()
+            .height(68.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isSelected) SlateSurfaceElevated else SlateSurface)
+            .background(if (isSelected) SlateSurfaceElevated else Color(0xFF0E1623))
             .border(if (isSelected) 2.dp else 1.dp, borderColor, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(4.dp)
@@ -892,28 +1266,37 @@ fun ItemSlotTile(
             )
         }
         if (slot != null) {
-            Box(
+            VoxelItemIcon(
+                item = slot.item,
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(34.dp)
                     .align(Alignment.Center)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(slot.item.tintHex))
+                    .padding(bottom = 4.dp)
             )
             Text(
                 text = slot.item.displayName.split(" ").last(),
                 style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
                 maxLines = 1,
+                textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.BottomStart)
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             )
             if (slot.count > 1) {
-                Text(
-                    text = "${slot.count}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = VoxelAmber,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.TopEnd)
-                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .clip(CircleShape)
+                        .background(Color(0xCC09101A))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = "${slot.count}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VoxelAmber,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }

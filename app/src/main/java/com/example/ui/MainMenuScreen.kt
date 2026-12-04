@@ -160,7 +160,7 @@ fun MainMenuScreen(
     LaunchedEffect(selectedLobbyMode) {
         when (selectedLobbyMode) {
             LobbyModeTile.SURVIVAL -> {
-                heroRenderer.armorColorHex = 0xFF334155L
+                heroRenderer.armorColorHex = 0xFF475569L
                 heroRenderer.accentColorHex = 0xFF38BDF8L
                 heroRenderer.weaponColorHex = 0xFF22D3EEL
             }
@@ -218,11 +218,11 @@ fun MainMenuScreen(
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
-                        0.0f to Color(0xCC060B14),
-                        0.28f to Color(0x55060B14),
+                        0.0f to Color(0xB0060B14),
+                        0.26f to Color(0x44060B14),
                         0.50f to Color.Transparent,
-                        0.72f to Color(0x55060B14),
-                        1.0f to Color(0xCC060B14)
+                        0.74f to Color(0x44060B14),
+                        1.0f to Color(0xB0060B14)
                     )
                 )
         )

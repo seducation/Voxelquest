@@ -14,7 +14,7 @@ import kotlin.math.sin
 class LobbyHeroGLRenderer : GLSurfaceView.Renderer {
 
     @Volatile var userYawDeg: Float = 14f
-    @Volatile var armorColorHex: Long = 0xFF334155L
+    @Volatile var armorColorHex: Long = 0xFF475569L
     @Volatile var accentColorHex: Long = 0xFF38BDF8L
     @Volatile var weaponColorHex: Long = 0xFF22D3EEL
     @Volatile var previewPoseIndex: Int = 0
@@ -74,8 +74,8 @@ class LobbyHeroGLRenderer : GLSurfaceView.Renderer {
         val camBob = sin(elapsed * 0.9f) * 0.04f
         Matrix.setLookAtM(
             viewMatrix, 0,
-            0f, 1.32f + camBob, 4.15f,
-            0f, 1.02f, 0f,
+            0f, 1.24f + camBob, 3.55f,
+            0f, 0.96f, 0f,
             0f, 1f, 0f
         )
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)

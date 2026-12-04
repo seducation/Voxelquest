@@ -835,7 +835,7 @@ fun GameViewportScreen(
                         }
                     }
 
-                    val slotSize = (if (isNarrow) 30.dp else 36.dp) * hotbarScale
+                    val slotSize = (if (isNarrow) 34.dp else 40.dp) * hotbarScale
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -862,18 +862,20 @@ fun GameViewportScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (slot != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size((if (isNarrow) 14.dp else 18.dp) * hotbarScale)
-                                            .clip(RoundedCornerShape(3.dp))
-                                            .background(Color(slot.item.tintHex))
+                                    VoxelItemIcon(
+                                        item = slot.item,
+                                        modifier = Modifier.size((if (isNarrow) 23.dp else 28.dp) * hotbarScale)
                                     )
                                     if (slot.count > 1) {
                                         Text(
                                             text = "${slot.count}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White,
-                                            modifier = Modifier.align(Alignment.BottomEnd).padding(1.dp)
+                                            color = VoxelAmber,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(Color(0xCC09101A))
+                                                .padding(horizontal = 2.dp)
                                         )
                                     }
                                 } else {

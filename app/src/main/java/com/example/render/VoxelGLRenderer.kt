@@ -7,6 +7,7 @@ import android.opengl.Matrix
 import com.example.game.CreatureEntity
 import com.example.game.DroppedItemEntity
 import com.example.game.HeroAnimState
+import com.example.game.ItemCategory
 import com.example.game.RemotePlayerAvatar
 import com.example.world.ChunkCoord
 import com.example.world.RaycastHit
@@ -41,6 +42,9 @@ class VoxelGLRenderer(
         val swingProgress: Float = 0f,
         val heldItemColorHex: Long = 0xFF22D3EEL,
         val heldIsWeaponOrTool: Boolean = true,
+        val heldItemCategory: ItemCategory = ItemCategory.SWORD,
+        val armorColorHex: Long = 0xFF475569L,
+        val armorAccentHex: Long = 0xFF38BDF8L,
         val heroAnim: HeroAnimState = HeroAnimState(),
         val targetHit: RaycastHit? = null,
         val creatures: List<CreatureEntity> = emptyList(),
@@ -192,8 +196,8 @@ class VoxelGLRenderer(
         var eyeZ = snap.camZ
         if (snap.isThirdPerson) {
             var dist = 0.4f
-            val maxCamDist = 3.5f
-            val stanceLift = 0.35f - 0.08f * snap.heroAnim.crouchBlend - 0.16f * snap.heroAnim.proneBlend
+            val maxCamDist = 2.9f
+            val stanceLift = 0.28f - 0.08f * snap.heroAnim.crouchBlend - 0.14f * snap.heroAnim.proneBlend
             while (dist <= maxCamDist) {
                 val tx = snap.camX - dirX * dist
                 val ty = snap.camY - dirY * dist + stanceLift
@@ -239,11 +243,12 @@ class VoxelGLRenderer(
                 animTime = snap.animTime,
                 walkAmount = snap.walkAmount,
                 swingProgress = snap.swingProgress,
-                armorColor = 0xFF334155L,
-                accentColor = 0xFF38BDF8L,
+                armorColor = snap.armorColorHex,
+                accentColor = snap.armorAccentHex,
                 weaponColor = snap.heldItemColorHex,
                 lightLevel = sunLevel,
-                hero = snap.heroAnim
+                hero = snap.heroAnim,
+                heldCategory = snap.heldItemCategory
             )
         } else {
             entityRenderer.drawFirstPersonHeld(
@@ -253,7 +258,9 @@ class VoxelGLRenderer(
                 swingProgress = snap.swingProgress,
                 bobPhase = snap.animTime * 7.5f * snap.walkAmount,
                 lightLevel = sunLevel,
-                hero = snap.heroAnim
+                hero = snap.heroAnim,
+                heldCategory = snap.heldItemCategory,
+                armorColor = snap.armorColorHex
             )
         }
         entityRenderer.endPass()
