@@ -260,11 +260,210 @@ class EntityRenderer {
     }
 
     fun drawRemotePlayer(vp: FloatArray, player: RemotePlayerAvatar, lightLevel: Float) {
-        val swing = if (player.isMoving) sin(System.currentTimeMillis() * 0.008f) * 24f else 0f
-        drawPart(vp, player.x, player.y + 1.05f, player.z, player.yaw, 0f, 0f, 0.52f, 0.72f, 0.3f, player.colorHex, lightLevel)
-        drawPart(vp, player.x, player.y + 1.62f, player.z, player.yaw, 0f, 0f, 0.42f, 0.42f, 0.42f, 0xFFFDE68AL, lightLevel)
-        drawLeg(vp, player.x, player.y, player.z, player.yaw, -0.14f, 0f, 0.7f, 0.2f, swing, 0xFF1E293BL, lightLevel)
-        drawLeg(vp, player.x, player.y, player.z, player.yaw, 0.14f, 0f, 0.7f, 0.2f, -swing, 0xFF1E293BL, lightLevel)
+        val walkAmt = if (player.isMoving) 1f else 0f
+        val phase = System.currentTimeMillis() * 0.008f
+        drawVoxelHero(
+            vp = vp,
+            x = player.x,
+            y = player.y,
+            z = player.z,
+            yawDeg = player.yaw,
+            animTime = phase,
+            walkAmount = walkAmt,
+            swingProgress = 0f,
+            armorColor = player.colorHex,
+            accentColor = 0xFF38BDF8L,
+            weaponColor = 0xFF22D3EEL,
+            lightLevel = lightLevel
+        )
+    }
+
+    fun drawVoxelHero(
+        vp: FloatArray,
+        x: Float,
+        y: Float,
+        z: Float,
+        yawDeg: Float,
+        animTime: Float,
+        walkAmount: Float,
+        swingProgress: Float,
+        armorColor: Long = 0xFF334155L,
+        accentColor: Long = 0xFF38BDF8L,
+        weaponColor: Long = 0xFF22D3EEL,
+        lightLevel: Float = 1.0f
+    ) {
+        val idleBreath = sin(animTime * 2.1f) * 0.02f
+        val legSwing = sin(animTime * 6.5f) * 28f * walkAmount
+        val armSwing = sin(animTime * 6.5f) * 24f * walkAmount
+        val hitSwing = sin(swingProgress * Math.PI.toFloat()) * 78f
+        val capeWave = 10f + sin(animTime * 2.8f) * 6f + walkAmount * 14f
+
+        val darkSteel = 0xFF1E293BL
+        val trimGold = 0xFFF59E0BL
+        val bootColor = 0xFF0F172AL
+
+        // Legs + Boots
+        drawLimbPivot(vp, x, y, z, yawDeg, -0.13f, 0.72f, 0f, 0.21f, 0.72f, 0.22f, legSwing, armorColor, lightLevel)
+        drawLimbPivot(vp, x, y, z, yawDeg, 0.13f, 0.72f, 0f, 0.21f, 0.72f, 0.22f, -legSwing, armorColor, lightLevel)
+        // Knee guards / boots
+        drawLimbPivot(vp, x, y, z, yawDeg, -0.13f, 0.72f, 0f, 0.23f, 0.24f, 0.25f, legSwing, bootColor, lightLevel, offsetFromPivotY = -0.59f)
+        drawLimbPivot(vp, x, y, z, yawDeg, 0.13f, 0.72f, 0f, 0.23f, 0.24f, 0.25f, -legSwing, bootColor, lightLevel, offsetFromPivotY = -0.59f)
+
+        // Armored Torso + Chest Core + Belt
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, 0f, 1.08f, 0f, 0.54f, 0.72f, 0.30f, 0f, 0f, armorColor, lightLevel)
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, 0f, 1.12f, 0.145f, 0.24f, 0.24f, 0.05f, 0f, 0f, accentColor, 1.0f)
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, 0f, 0.77f, 0f, 0.57f, 0.10f, 0.33f, 0f, 0f, trimGold, lightLevel)
+
+        // Shoulder Pauldrons
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, -0.35f, 1.38f, 0f, 0.24f, 0.18f, 0.32f, 0f, -8f, darkSteel, lightLevel)
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, 0.35f, 1.38f, 0f, 0.24f, 0.18f, 0.32f, 0f, 8f, darkSteel, lightLevel)
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, -0.37f, 1.43f, 0.02f, 0.18f, 0.05f, 0.24f, 0f, -8f, accentColor, 1.0f)
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, 0.37f, 1.43f, 0.02f, 0.18f, 0.05f, 0.24f, 0f, 8f, accentColor, 1.0f)
+
+        // Flowing Cape on back
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, 0f, 1.05f, -0.22f, 0.44f, 0.78f, 0.05f, capeWave, 0f, darkSteel, lightLevel)
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, 0f, 0.74f, -0.28f, 0.40f, 0.12f, 0.055f, capeWave, 0f, accentColor, 0.95f)
+
+        // Head + Helmet + Glowing Visor + Crest
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, 0f, 1.66f, 0f, 0.44f, 0.44f, 0.44f, 0f, 0f, darkSteel, lightLevel)
+        // Tactical glowing visor
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, 0f, 1.67f, 0.21f, 0.34f, 0.11f, 0.05f, 0f, 0f, accentColor, 1.0f)
+        // Helmet brow & crest fin
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, 0f, 1.87f, 0.02f, 0.48f, 0.09f, 0.48f, 0f, 0f, armorColor, lightLevel)
+        drawLocalBox(vp, x, y + idleBreath, z, yawDeg, 0f, 1.94f, -0.02f, 0.10f, 0.14f, 0.36f, 0f, 0f, accentColor, 1.0f)
+
+        // Left Arm (shield/offhand brace)
+        drawLimbPivot(vp, x, y + idleBreath, z, yawDeg, -0.36f, 1.36f, 0f, 0.19f, 0.62f, 0.19f, -armSwing, armorColor, lightLevel)
+        // Right Arm + 3D Crystal Greatsword
+        val rightPitch = armSwing - 22f - hitSwing
+        drawLimbPivot(vp, x, y + idleBreath, z, yawDeg, 0.36f, 1.36f, 0f, 0.19f, 0.62f, 0.19f, rightPitch, armorColor, lightLevel)
+
+        // Greatsword attached to right hand pivot
+        drawSwordOnRightHand(vp, x, y + idleBreath, z, yawDeg, rightPitch, weaponColor, trimGold, lightLevel)
+    }
+
+    private fun drawSwordOnRightHand(
+        vp: FloatArray,
+        x: Float, y: Float, z: Float,
+        yawDeg: Float, armPitchDeg: Float,
+        bladeColor: Long, guardColor: Long, lightLevel: Float
+    ) {
+        fun swordPart(ly: Float, lz: Float, sx: Float, sy: Float, sz: Float, col: Long, emit: Float) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, x, y + 1.36f, z)
+            Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+            Matrix.translateM(modelMatrix, 0, 0.38f, 0f, 0f)
+            Matrix.rotateM(modelMatrix, 0, armPitchDeg, 1f, 0f, 0f)
+            Matrix.translateM(modelMatrix, 0, 0f, -0.54f, 0.16f)
+            Matrix.rotateM(modelMatrix, 0, 52f, 1f, 0f, 0f)
+            Matrix.translateM(modelMatrix, 0, 0f, ly, lz)
+            Matrix.scaleM(modelMatrix, 0, sx, sy, sz)
+            Matrix.multiplyMM(mvpMatrix, 0, vp, 0, modelMatrix, 0)
+            uploadColorAndDraw(col, emit)
+        }
+        // Hilt & pommel
+        swordPart(-0.14f, 0f, 0.06f, 0.28f, 0.06f, 0xFF1E293BL, lightLevel)
+        // Crossguard
+        swordPart(0.02f, 0f, 0.28f, 0.07f, 0.09f, guardColor, lightLevel)
+        // Glowing Crystal Blade + Inner Spine
+        swordPart(0.52f, 0f, 0.11f, 0.94f, 0.045f, bladeColor, 1.0f)
+        swordPart(0.54f, 0f, 0.05f, 0.88f, 0.06f, 0xFFFFFFFFL, 1.0f)
+    }
+
+    fun drawFirstPersonHeld(
+        projMatrix: FloatArray,
+        itemColor: Long,
+        isWeaponOrTool: Boolean,
+        swingProgress: Float,
+        bobPhase: Float,
+        lightLevel: Float
+    ) {
+        GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)
+        val swingRad = sin(swingProgress * Math.PI.toFloat())
+        val bobX = cos(bobPhase * 0.5f) * 0.025f
+        val bobY = sin(bobPhase) * 0.025f
+
+        // Right armored forearm in bottom-right corner
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 0.52f + bobX - swingRad * 0.22f, -0.44f + bobY - swingRad * 0.14f, -0.82f)
+        Matrix.rotateM(modelMatrix, 0, -24f - swingRad * 48f, 1f, 0f, 0f)
+        Matrix.rotateM(modelMatrix, 0, -18f + swingRad * 26f, 0f, 1f, 0f)
+        Matrix.scaleM(modelMatrix, 0, 0.16f, 0.16f, 0.56f)
+        Matrix.multiplyMM(mvpMatrix, 0, projMatrix, 0, modelMatrix, 0)
+        uploadColorAndDraw(0xFF334155L, lightLevel)
+
+        // Held voxel blade or block
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 0.44f + bobX - swingRad * 0.30f, -0.22f + bobY - swingRad * 0.12f, -0.96f)
+        Matrix.rotateM(modelMatrix, 0, -16f - swingRad * 64f, 1f, 0f, 0f)
+        Matrix.rotateM(modelMatrix, 0, 12f + swingRad * 25f, 0f, 0f, 1f)
+        if (isWeaponOrTool) {
+            Matrix.scaleM(modelMatrix, 0, 0.07f, 0.48f, 0.07f)
+        } else {
+            Matrix.scaleM(modelMatrix, 0, 0.24f, 0.24f, 0.24f)
+        }
+        Matrix.multiplyMM(mvpMatrix, 0, projMatrix, 0, modelMatrix, 0)
+        uploadColorAndDraw(itemColor, if (isWeaponOrTool) 1.0f else lightLevel)
+    }
+
+    fun drawSolidCube(
+        vp: FloatArray,
+        x: Float, y: Float, z: Float,
+        sx: Float, sy: Float, sz: Float,
+        colorHex: Long,
+        lightLevel: Float = 1f,
+        yawDeg: Float = 0f
+    ) {
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, x, y, z)
+        if (yawDeg != 0f) Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.scaleM(modelMatrix, 0, sx, sy, sz)
+        Matrix.multiplyMM(mvpMatrix, 0, vp, 0, modelMatrix, 0)
+        uploadColorAndDraw(colorHex, lightLevel)
+    }
+
+    private fun drawLimbPivot(
+        vp: FloatArray,
+        x: Float, y: Float, z: Float,
+        yawDeg: Float,
+        localX: Float, pivotY: Float, localZ: Float,
+        sx: Float, sy: Float, sz: Float,
+        swingXDeg: Float,
+        colorHex: Long,
+        lightLevel: Float,
+        offsetFromPivotY: Float = -sy * 0.5f
+    ) {
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, x, y + pivotY, z)
+        Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.translateM(modelMatrix, 0, localX, 0f, localZ)
+        Matrix.rotateM(modelMatrix, 0, swingXDeg, 1f, 0f, 0f)
+        Matrix.translateM(modelMatrix, 0, 0f, offsetFromPivotY, 0f)
+        Matrix.scaleM(modelMatrix, 0, sx, sy, sz)
+        Matrix.multiplyMM(mvpMatrix, 0, vp, 0, modelMatrix, 0)
+        uploadColorAndDraw(colorHex, lightLevel)
+    }
+
+    private fun drawLocalBox(
+        vp: FloatArray,
+        x: Float, y: Float, z: Float,
+        yawDeg: Float,
+        localX: Float, localY: Float, localZ: Float,
+        sx: Float, sy: Float, sz: Float,
+        pitchDeg: Float,
+        rollDeg: Float,
+        colorHex: Long,
+        lightLevel: Float
+    ) {
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, x, y, z)
+        Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.translateM(modelMatrix, 0, localX, localY, localZ)
+        if (pitchDeg != 0f) Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
+        if (rollDeg != 0f) Matrix.rotateM(modelMatrix, 0, rollDeg, 0f, 0f, 1f)
+        Matrix.scaleM(modelMatrix, 0, sx, sy, sz)
+        Matrix.multiplyMM(mvpMatrix, 0, vp, 0, modelMatrix, 0)
+        uploadColorAndDraw(colorHex, lightLevel)
     }
 
     fun drawBlockHighlight(vp: FloatArray, bx: Int, by: Int, bz: Int) {

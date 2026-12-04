@@ -11,12 +11,47 @@ import kotlinx.coroutines.flow.map
 
 private val Context.settingsDataStore by preferencesDataStore(name = "voxelquest_settings")
 
+data class HudPosition(
+    val xFrac: Float,
+    val yFrac: Float,
+    val scale: Float = 1.0f
+) {
+    fun clamped(): HudPosition = HudPosition(
+        xFrac = xFrac.coerceIn(0f, 1f),
+        yFrac = yFrac.coerceIn(0f, 1f),
+        scale = scale.coerceIn(0.65f, 1.65f)
+    )
+}
+
+data class HudLayoutConfig(
+    val dpad: HudPosition = HudPosition(0.02f, 0.88f, 1.0f),
+    val sprint: HudPosition = HudPosition(0.24f, 0.90f, 1.0f),
+    val mineHit: HudPosition = HudPosition(0.97f, 0.86f, 1.0f),
+    val placeUse: HudPosition = HudPosition(0.81f, 0.90f, 1.0f),
+    val jumpFly: HudPosition = HudPosition(0.97f, 0.54f, 1.0f),
+    val minimap: HudPosition = HudPosition(0.99f, 0.02f, 1.0f),
+    val topMenu: HudPosition = HudPosition(0.72f, 0.02f, 1.0f),
+    val hotbar: HudPosition = HudPosition(0.50f, 0.98f, 1.0f)
+) {
+    fun clamped(): HudLayoutConfig = HudLayoutConfig(
+        dpad = dpad.clamped(),
+        sprint = sprint.clamped(),
+        mineHit = mineHit.clamped(),
+        placeUse = placeUse.clamped(),
+        jumpFly = jumpFly.clamped(),
+        minimap = minimap.clamped(),
+        topMenu = topMenu.clamped(),
+        hotbar = hotbar.clamped()
+    )
+}
+
 data class GameSettings(
     val sfxEnabled: Boolean = true,
     val musicEnabled: Boolean = true,
     val renderDistance: Int = 3,
     val lookSensitivity: Float = 1.0f,
-    val invertY: Boolean = false
+    val invertY: Boolean = false,
+    val hudLayout: HudLayoutConfig = HudLayoutConfig()
 )
 
 class SettingsRepository(private val context: Context) {
@@ -26,31 +61,122 @@ class SettingsRepository(private val context: Context) {
     private val KEY_SENSITIVITY = floatPreferencesKey("look_sensitivity")
     private val KEY_INVERT_Y = booleanPreferencesKey("invert_y")
 
-    val settings: Flow<GameSettings> = context.settingsDataStore.data.map { prefs ->
-        GameSettings(
+    private val KEY_DPAD_X = floatPreferencesKey("hud_dpad_x")
+    private val KEY_DPAD_Y = floatPreferencesKey("hud_dpad_y")
+    private val KEY_DPAD_S = floatPreferencesKey("hud_dpad_s")
+    private val KEY_SPRINT_X = floatPreferencesKey("hud_sprint_x")
+    private val KEY_SPRINT_Y = floatPreferencesKey("hud_sprint_y")
+    private val KEY_SPRINT_S = floatPreferencesKey("hud_sprint_s")
+    private val KEY_MINE_X = floatPreferencesKey("hud_mine_x")
+    private val KEY_MINE_Y = floatPreferencesKey("hud_mine_y")
+    private val KEY_MINE_S = floatPreferencesKey("hud_mine_s")
+    private val KEY_PLACE_X = floatPreferencesKey("hud_place_x")
+    private val KEY_PLACE_Y = floatPreferencesKey("hud_place_y")
+    private val KEY_PLACE_S = floatPreferencesKey("hud_place_s")
+    private val KEY_JUMP_X = floatPreferencesKey("hud_jump_x")
+    private val KEY_JUMP_Y = floatPreferencesKey("hud_jump_y")
+    private val KEY_JUMP_S = floatPreferencesKey("hud_jump_s")
+    private val KEY_MAP_X = floatPreferencesKey("hud_map_x")
+    private val KEY_MAP_Y = floatPreferencesKey("hud_map_y")
+    private val KEY_MAP_S = floatPreferencesKey("hud_map_s")
+    private val KEY_TOPMENU_X = floatPreferencesKey("hud_topmenu_x")
+    private val KEY_TOPMENU_Y = floatPreferencesKey("hud_topmenu_y")
+    private val KEY_TOPMENU_S = floatPreferencesKey("hud_topmenu_s")
+    private val KEY_HOTBAR_X = floatPreferencesKey("hud_hotbar_x")
+    private val KEY_HOTBAR_Y = floatPreferencesKey("hud_hotbar_y")
+    private val KEY_HOTBAR_S = floatPreferencesKey("hud_hotbar_s")
+
+    private fun readSettings(prefs: androidx.datastore.preferences.core.Preferences): GameSettings {
+        val defaults = HudLayoutConfig()
+        val layout = HudLayoutConfig(
+            dpad = HudPosition(
+                prefs[KEY_DPAD_X] ?: defaults.dpad.xFrac,
+                prefs[KEY_DPAD_Y] ?: defaults.dpad.yFrac,
+                prefs[KEY_DPAD_S] ?: defaults.dpad.scale
+            ),
+            sprint = HudPosition(
+                prefs[KEY_SPRINT_X] ?: defaults.sprint.xFrac,
+                prefs[KEY_SPRINT_Y] ?: defaults.sprint.yFrac,
+                prefs[KEY_SPRINT_S] ?: defaults.sprint.scale
+            ),
+            mineHit = HudPosition(
+                prefs[KEY_MINE_X] ?: defaults.mineHit.xFrac,
+                prefs[KEY_MINE_Y] ?: defaults.mineHit.yFrac,
+                prefs[KEY_MINE_S] ?: defaults.mineHit.scale
+            ),
+            placeUse = HudPosition(
+                prefs[KEY_PLACE_X] ?: defaults.placeUse.xFrac,
+                prefs[KEY_PLACE_Y] ?: defaults.placeUse.yFrac,
+                prefs[KEY_PLACE_S] ?: defaults.placeUse.scale
+            ),
+            jumpFly = HudPosition(
+                prefs[KEY_JUMP_X] ?: defaults.jumpFly.xFrac,
+                prefs[KEY_JUMP_Y] ?: defaults.jumpFly.yFrac,
+                prefs[KEY_JUMP_S] ?: defaults.jumpFly.scale
+            ),
+            minimap = HudPosition(
+                prefs[KEY_MAP_X] ?: defaults.minimap.xFrac,
+                prefs[KEY_MAP_Y] ?: defaults.minimap.yFrac,
+                prefs[KEY_MAP_S] ?: defaults.minimap.scale
+            ),
+            topMenu = HudPosition(
+                prefs[KEY_TOPMENU_X] ?: defaults.topMenu.xFrac,
+                prefs[KEY_TOPMENU_Y] ?: defaults.topMenu.yFrac,
+                prefs[KEY_TOPMENU_S] ?: defaults.topMenu.scale
+            ),
+            hotbar = HudPosition(
+                prefs[KEY_HOTBAR_X] ?: defaults.hotbar.xFrac,
+                prefs[KEY_HOTBAR_Y] ?: defaults.hotbar.yFrac,
+                prefs[KEY_HOTBAR_S] ?: defaults.hotbar.scale
+            )
+        ).clamped()
+        return GameSettings(
             sfxEnabled = prefs[KEY_SFX] ?: true,
             musicEnabled = prefs[KEY_MUSIC] ?: true,
             renderDistance = (prefs[KEY_RENDER_DIST] ?: 3).coerceIn(2, 5),
             lookSensitivity = (prefs[KEY_SENSITIVITY] ?: 1.0f).coerceIn(0.4f, 2.2f),
-            invertY = prefs[KEY_INVERT_Y] ?: false
+            invertY = prefs[KEY_INVERT_Y] ?: false,
+            hudLayout = layout
         )
+    }
+
+    val settings: Flow<GameSettings> = context.settingsDataStore.data.map { prefs ->
+        readSettings(prefs)
     }
 
     suspend fun updateSettings(transform: (GameSettings) -> GameSettings) {
         context.settingsDataStore.edit { prefs ->
-            val current = GameSettings(
-                sfxEnabled = prefs[KEY_SFX] ?: true,
-                musicEnabled = prefs[KEY_MUSIC] ?: true,
-                renderDistance = prefs[KEY_RENDER_DIST] ?: 3,
-                lookSensitivity = prefs[KEY_SENSITIVITY] ?: 1.0f,
-                invertY = prefs[KEY_INVERT_Y] ?: false
-            )
-            val updated = transform(current)
+            val current = readSettings(prefs)
+            val updated = transform(current).let { it.copy(hudLayout = it.hudLayout.clamped()) }
             prefs[KEY_SFX] = updated.sfxEnabled
             prefs[KEY_MUSIC] = updated.musicEnabled
             prefs[KEY_RENDER_DIST] = updated.renderDistance
             prefs[KEY_SENSITIVITY] = updated.lookSensitivity
             prefs[KEY_INVERT_Y] = updated.invertY
+            prefs[KEY_DPAD_X] = updated.hudLayout.dpad.xFrac
+            prefs[KEY_DPAD_Y] = updated.hudLayout.dpad.yFrac
+            prefs[KEY_DPAD_S] = updated.hudLayout.dpad.scale
+            prefs[KEY_SPRINT_X] = updated.hudLayout.sprint.xFrac
+            prefs[KEY_SPRINT_Y] = updated.hudLayout.sprint.yFrac
+            prefs[KEY_SPRINT_S] = updated.hudLayout.sprint.scale
+            prefs[KEY_MINE_X] = updated.hudLayout.mineHit.xFrac
+            prefs[KEY_MINE_Y] = updated.hudLayout.mineHit.yFrac
+            prefs[KEY_MINE_S] = updated.hudLayout.mineHit.scale
+            prefs[KEY_PLACE_X] = updated.hudLayout.placeUse.xFrac
+            prefs[KEY_PLACE_Y] = updated.hudLayout.placeUse.yFrac
+            prefs[KEY_PLACE_S] = updated.hudLayout.placeUse.scale
+            prefs[KEY_JUMP_X] = updated.hudLayout.jumpFly.xFrac
+            prefs[KEY_JUMP_Y] = updated.hudLayout.jumpFly.yFrac
+            prefs[KEY_JUMP_S] = updated.hudLayout.jumpFly.scale
+            prefs[KEY_MAP_X] = updated.hudLayout.minimap.xFrac
+            prefs[KEY_MAP_Y] = updated.hudLayout.minimap.yFrac
+            prefs[KEY_MAP_S] = updated.hudLayout.minimap.scale
+            prefs[KEY_TOPMENU_X] = updated.hudLayout.topMenu.xFrac
+            prefs[KEY_TOPMENU_Y] = updated.hudLayout.topMenu.yFrac
+            prefs[KEY_TOPMENU_S] = updated.hudLayout.topMenu.scale
+            prefs[KEY_HOTBAR_X] = updated.hudLayout.hotbar.xFrac
+            prefs[KEY_HOTBAR_Y] = updated.hudLayout.hotbar.yFrac
+            prefs[KEY_HOTBAR_S] = updated.hudLayout.hotbar.scale
         }
     }
 }

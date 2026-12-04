@@ -19,9 +19,11 @@ class WorldGenerator(val seed: Long) {
         val distOrigin = max(abs(wx), abs(wz))
         if (distOrigin < 20) return BiomeType.PLAINS
 
-        val cont = elevationNoise.fbm2D(wx * 0.0045f, wz * 0.0045f, 3)
-        val temp = tempNoise.fbm2D(wx * 0.004f, wz * 0.004f, 3)
-        val moist = moistNoise.fbm2D(wx * 0.004f, wz * 0.004f, 3)
+        val ox = wx + 17.37f
+        val oz = wz + 29.73f
+        val cont = elevationNoise.fbm2D(ox * 0.0045f, oz * 0.0045f, 3)
+        val temp = tempNoise.fbm2D(ox * 0.004f, oz * 0.004f, 3)
+        val moist = moistNoise.fbm2D(ox * 0.004f, oz * 0.004f, 3)
 
         // Ensure dungeon home biomes near their coordinates for thematic immersion
         for (d in DungeonType.entries) {
@@ -51,13 +53,16 @@ class WorldGenerator(val seed: Long) {
 
     fun getSurfaceHeight(wx: Int, wz: Int): Int {
         val biome = getBiomeAt(wx, wz)
-        val base = elevationNoise.fbm2D(wx * 0.012f, wz * 0.012f, 4)
-        val detail = detailNoise.fbm2D(wx * 0.045f, wz * 0.045f, 2)
-        val riverVal = abs(riverNoise.fbm2D(wx * 0.008f, wz * 0.008f, 3))
+        val ox = wx + 17.37f
+        val oz = wz + 29.73f
+        val base = elevationNoise.fbm2D(ox * 0.012f, oz * 0.012f, 4)
+        val detail = detailNoise.fbm2D(ox * 0.045f, oz * 0.045f, 2)
+        val riverVal = abs(riverNoise.fbm2D(ox * 0.008f, oz * 0.008f, 3))
 
         var h = biome.baseHeight + base * biome.heightScale + detail * 2.5f
-        // Carve smooth rivers in non-mountain/non-ocean areas
-        if (biome != BiomeType.OCEAN && biome != BiomeType.MOUNTAINS && riverVal < 0.045f) {
+        // Carve smooth rivers in non-mountain/non-ocean areas (keep immediate origin clear of forced rivers)
+        val distOrigin = max(abs(wx), abs(wz))
+        if (distOrigin > 10 && biome != BiomeType.OCEAN && biome != BiomeType.MOUNTAINS && riverVal < 0.045f) {
             val riverDepth = ((0.045f - riverVal) / 0.045f) * 8f
             h -= riverDepth
         }

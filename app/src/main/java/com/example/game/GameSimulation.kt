@@ -29,6 +29,22 @@ enum class ActiveModal {
     NONE, INVENTORY, CRAFTING, FURNACE, CHEST, PAUSE, SETTINGS, DUNGEONS, AI_ORACLE, MULTIPLAYER
 }
 
+enum class MinimapBlipKind {
+    PASSIVE, HOSTILE, BOSS, DUNGEON, ALLY
+}
+
+data class MinimapBlip(
+    val relX: Float,
+    val relZ: Float,
+    val kind: MinimapBlipKind
+)
+
+data class MinimapSnapshot(
+    val gridSize: Int = 21,
+    val colors: IntArray = IntArray(21 * 21) { 0xFF1E293B.toInt() },
+    val blips: List<MinimapBlip> = emptyList()
+)
+
 data class HudState(
     val worldName: String = "",
     val gameMode: GameMode = GameMode.SURVIVAL,
@@ -63,7 +79,10 @@ data class HudState(
     val statusBanner: String? = null,
     val activeModal: ActiveModal = ActiveModal.NONE,
     val furnaceSmeltingProgress: Float = 0f,
-    val furnaceFuelCount: Int = 0
+    val furnaceFuelCount: Int = 0,
+    val isThirdPerson: Boolean = false,
+    val recentEvents: List<String> = emptyList(),
+    val minimap: MinimapSnapshot = MinimapSnapshot()
 )
 
 class GameSimulation(
@@ -146,16 +165,39 @@ class GameSimulation(
     private var lootedDungeonChests = mutableSetOf<String>()
     private var unlockedDungeonDoors = mutableSetOf<String>()
     private var targetHit: RaycastHit? = null
+    private var minimapTimer = 0f
+    private var cachedMinimap = MinimapSnapshot()
+    private var animClock = 0f
+    private var swingAnim = 0f
+    private var lastHorizSpeed = 0f
+    @Volatile var isThirdPerson = false
 
     init {
         worldManager.updateActiveChunks(px, pz)
-        val safeY = worldManager.getSurfaceY(floor(px).toInt(), floor(pz).toInt()).toFloat()
-        if (py < safeY) py = safeY
-        spawnX = 0.5f
-        spawnY = worldManager.getSurfaceY(0, 0).toFloat()
-        spawnZ = 0.5f
+        val (safeSx, safeSy, safeSz) = worldManager.findSafeSpawn(floor(px).toInt(), floor(pz).toInt())
+        spawnX = safeSx
+        spawnY = safeSy
+        spawnZ = safeSz
+        if (initialY < 0f || !isPositionSafeForPlayer(px, py, pz)) {
+            px = safeSx
+            py = safeSy
+            pz = safeSz
+        }
         fallPeakY = py
+        cachedMinimap = buildMinimapSnapshot()
         syncHud()
+    }
+
+    private fun isPositionSafeForPlayer(fx: Float, fy: Float, fz: Float): Boolean {
+        val bx = floor(fx).toInt()
+        val by = floor(fy).toInt()
+        val bz = floor(fz).toInt()
+        if (by !in 2 until Chunk.CHUNK_HEIGHT - 3) return false
+        val below = worldManager.getBlock(bx, by - 1, bz)
+        val feet = worldManager.getBlock(bx, by, bz)
+        val head = worldManager.getBlock(bx, by + 1, bz)
+        return below.isSolid && !below.isLiquid &&
+            feet == BlockType.AIR && head == BlockType.AIR
     }
 
     fun step(dtRaw: Float, settings: GameSettings) {
@@ -167,6 +209,10 @@ class GameSimulation(
 
         // Advance day/night cycle (~12 minutes per full cycle)
         val newTime = (hud.timeOfDay + dt / 720f) % 1f
+        animClock += dt
+        if (swingAnim > 0f) {
+            swingAnim = (swingAnim - dt * 3.4f).coerceAtLeast(0f)
+        }
 
         // Chunk streaming around player
         chunkUpdateTimer += dt
@@ -206,6 +252,12 @@ class GameSimulation(
             if (bannerTimer <= 0f) {
                 _hudState.value = _hudState.value.copy(statusBanner = null)
             }
+        }
+
+        minimapTimer += dt
+        if (minimapTimer >= 0.25f) {
+            minimapTimer = 0f
+            cachedMinimap = buildMinimapSnapshot()
         }
 
         syncHud(newTime)
@@ -268,6 +320,7 @@ class GameSimulation(
 
         // Footsteps & hunger drain on movement
         val horizSpeed = sqrt(vx * vx + vz * vz)
+        lastHorizSpeed = horizSpeed
         if (onGround && horizSpeed > 1.2f) {
             stepAccumulator += horizSpeed * dt
             if (stepAccumulator >= 2.2f) {
@@ -395,16 +448,20 @@ class GameSimulation(
     }
 
     fun respawnPlayer() {
-        px = spawnX
-        py = worldManager.getSurfaceY(floor(spawnX).toInt(), floor(spawnZ).toInt()).toFloat() + 0.5f
-        pz = spawnZ
+        val (safeSx, safeSy, safeSz) = worldManager.findSafeSpawn(floor(spawnX).toInt(), floor(spawnZ).toInt())
+        spawnX = safeSx
+        spawnY = safeSy
+        spawnZ = safeSz
+        px = safeSx
+        py = safeSy
+        pz = safeSz
         vx = 0f; vy = 0f; vz = 0f
         fallPeakY = py
         _hudState.value = _hudState.value.copy(
             health = 20f,
             hunger = 20f,
             isDead = false,
-            statusBanner = "Respawned at Frontier Camp!"
+            statusBanner = "Respawned at Safe Camp!"
         )
         bannerTimer = 3.0f
     }
@@ -428,9 +485,29 @@ class GameSimulation(
         }
     }
 
+    private var manualSprintToggle = false
+    private var autoSprintLocked = false
+
     fun toggleSprint() {
-        isSprinting = !isSprinting
+        manualSprintToggle = !manualSprintToggle
+        isSprinting = manualSprintToggle || autoSprintLocked
         _hudState.value = _hudState.value.copy(isSprinting = isSprinting)
+    }
+
+    fun setJoystickInput(strafe: Float, forward: Float, isAutoSprintLocked: Boolean) {
+        inputStrafe = strafe.coerceIn(-1f, 1f)
+        inputForward = forward.coerceIn(-1f, 1f)
+        autoSprintLocked = isAutoSprintLocked
+        val nextSprint = manualSprintToggle || autoSprintLocked
+        if (nextSprint != isSprinting) {
+            isSprinting = nextSprint
+            _hudState.value = _hudState.value.copy(isSprinting = isSprinting)
+        }
+    }
+
+    fun toggleCameraView() {
+        isThirdPerson = !isThirdPerson
+        _hudState.value = _hudState.value.copy(isThirdPerson = isThirdPerson)
     }
 
     fun setModal(modal: ActiveModal) {
@@ -439,6 +516,7 @@ class GameSimulation(
     }
 
     fun attackOrTapBreak() {
+        swingAnim = 1.0f
         val hitCreature = raycastCreature(maxDist = if (isRangedEquipped()) 14f else 4.8f)
         if (hitCreature != null) {
             damageCreature(hitCreature)
@@ -455,6 +533,7 @@ class GameSimulation(
     }
 
     private fun processMining(dt: Float) {
+        if (swingAnim <= 0.05f) swingAnim = 1.0f
         val hit = targetHit ?: run { miningDamage = 0f; return }
         if (hit.blockType == BlockType.BEDROCK) return
         if (_hudState.value.gameMode == GameMode.CREATIVE) {
@@ -496,6 +575,7 @@ class GameSimulation(
     }
 
     fun placeOrInteract() {
+        swingAnim = 0.85f
         val hit = targetHit
         if (hit != null) {
             when (hit.blockType) {
@@ -800,6 +880,7 @@ class GameSimulation(
     }
 
     private fun handleCreatureDefeated(c: CreatureEntity) {
+        pushEvent("Slain ${c.kind.displayName}")
         when (c.kind) {
             CreatureKind.COW, CreatureKind.PIG -> addItemOrDrop(c, ItemRegistry.RAW_MEAT, 2)
             CreatureKind.SHEEP -> addItemOrDrop(c, ItemRegistry.WOOL, 2)
@@ -1052,9 +1133,92 @@ class GameSimulation(
         }
     }
 
+    private fun pushEvent(msg: String) {
+        val next = (listOf(msg) + _hudState.value.recentEvents).take(3)
+        _hudState.value = _hudState.value.copy(recentEvents = next)
+    }
+
     private fun showBanner(msg: String) {
+        pushEvent(msg)
         _hudState.value = _hudState.value.copy(statusBanner = msg)
         bannerTimer = 3.5f
+    }
+
+    private fun buildMinimapSnapshot(): MinimapSnapshot {
+        val grid = 21
+        val half = grid / 2
+        val step = 2
+        val mapRadius = (half * step).toFloat()
+        val colors = IntArray(grid * grid)
+        val cxBlock = floor(px).toInt()
+        val czBlock = floor(pz).toInt()
+
+        for (gz in 0 until grid) {
+            val wz = czBlock + (gz - half) * step
+            for (gx in 0 until grid) {
+                val wx = cxBlock + (gx - half) * step
+                val (block, h) = worldManager.getTopBlockForMap(wx, wz)
+                colors[gz * grid + gx] = blockMapColor(block, h)
+            }
+        }
+
+        val blips = mutableListOf<MinimapBlip>()
+        for (c in creatures) {
+            val rx = (c.x - px) / mapRadius
+            val rz = (c.z - pz) / mapRadius
+            if (abs(rx) <= 1f && abs(rz) <= 1f) {
+                val kind = when (c.kind.disposition) {
+                    CreatureDisposition.BOSS -> MinimapBlipKind.BOSS
+                    CreatureDisposition.HOSTILE -> MinimapBlipKind.HOSTILE
+                    CreatureDisposition.PASSIVE -> MinimapBlipKind.PASSIVE
+                }
+                blips.add(MinimapBlip(rx, rz, kind))
+            }
+        }
+        for (rp in remotePlayersProvider()) {
+            val rx = (rp.x - px) / mapRadius
+            val rz = (rp.z - pz) / mapRadius
+            if (abs(rx) <= 1f && abs(rz) <= 1f) {
+                blips.add(MinimapBlip(rx, rz, MinimapBlipKind.ALLY))
+            }
+        }
+        for (d in DungeonType.entries) {
+            val rx = ((d.centerX + 0.5f) - px) / (mapRadius * 2.5f)
+            val rz = ((d.centerZ + 0.5f) - pz) / (mapRadius * 2.5f)
+            if (abs(rx) <= 1f && abs(rz) <= 1f) {
+                blips.add(MinimapBlip(rx, rz, MinimapBlipKind.DUNGEON))
+            }
+        }
+        return MinimapSnapshot(gridSize = grid, colors = colors, blips = blips)
+    }
+
+    private fun blockMapColor(block: BlockType, height: Int): Int {
+        val base = when (block) {
+            BlockType.GRASS -> 0xFF4C8C4A.toInt()
+            BlockType.DIRT -> 0xFF7B563A.toInt()
+            BlockType.STONE -> 0xFF6E7785.toInt()
+            BlockType.SAND -> 0xFFD6C287.toInt()
+            BlockType.GRAVEL -> 0xFF8C8D91.toInt()
+            BlockType.WOOD_LOG, BlockType.PLANKS, BlockType.CRAFTING_TABLE -> 0xFF8A5E34.toInt()
+            BlockType.LEAVES -> 0xFF2D6A31.toInt()
+            BlockType.WATER -> 0xFF22699E.toInt()
+            BlockType.LAVA -> 0xFFEA580C.toInt()
+            BlockType.SNOW_GRASS -> 0xFFE2E8F0.toInt()
+            BlockType.ICE -> 0xFF7DD3FC.toInt()
+            BlockType.OBSIDIAN, BlockType.DARK_BRICK, BlockType.VOID_STONE -> 0xFF4C1D95.toInt()
+            BlockType.ANCIENT_BRICK, BlockType.MOSSY_BRICK -> 0xFF8C8265.toInt()
+            BlockType.VOLCANIC_ROCK -> 0xFF57221B.toInt()
+            BlockType.FROST_STONE -> 0xFF38BDF8.toInt()
+            BlockType.PRISMARINE_BRICK -> 0xFF0D9488.toInt()
+            BlockType.GOLD_ORE, BlockType.BOSS_ALTAR -> 0xFFF59E0B.toInt()
+            BlockType.DIAMOND_ORE, BlockType.CRYSTAL_ORE -> 0xFF06B6D4.toInt()
+            else -> 0xFF525E70.toInt()
+        }
+        val shade = ((height - 34) * 2).coerceIn(-24, 24)
+        val r = (((base ushr 16) and 0xFF) + shade).coerceIn(0, 255)
+        val g = (((base ushr 8) and 0xFF) + shade).coerceIn(0, 255)
+        val b = ((base and 0xFF) + shade).coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     private fun syncHud(timeOverride: Float? = null) {
@@ -1077,20 +1241,35 @@ class GameSimulation(
             activeBossHp = activeBoss?.hp ?: 0f,
             activeBossMaxHp = activeBoss?.kind?.maxHp ?: 100f,
             activeBossPhase = activeBoss?.bossPhase ?: 1,
-            furnaceFuelCount = CraftingSystem.countItem(cur.inventory, ItemRegistry.COAL.id)
+            furnaceFuelCount = CraftingSystem.countItem(cur.inventory, ItemRegistry.COAL.id),
+            minimap = cachedMinimap
         )
     }
 
     fun buildRenderSnapshot(settings: GameSettings): VoxelGLRenderer.RenderSnapshot {
+        val held = getHeldItem()
+        val heldIsTool = held == null ||
+            held.category == ItemCategory.PICKAXE ||
+            held.category == ItemCategory.SWORD ||
+            held.category == ItemCategory.RANGED
         return VoxelGLRenderer.RenderSnapshot(
             camX = px,
             camY = py + 1.62f,
             camZ = pz,
+            playerX = px,
+            playerY = py,
+            playerZ = pz,
             yawDeg = yawDeg,
             pitchDeg = pitchDeg,
             timeOfDay = _hudState.value.timeOfDay,
             inWater = inWater,
             inLava = inLava,
+            isThirdPerson = isThirdPerson,
+            animTime = animClock,
+            walkAmount = (lastHorizSpeed / 5.2f).coerceIn(0f, 1f),
+            swingProgress = swingAnim,
+            heldItemColorHex = held?.tintHex ?: 0xFF22D3EEL,
+            heldIsWeaponOrTool = heldIsTool,
             targetHit = targetHit,
             creatures = creatures.toList(),
             drops = drops.toList(),

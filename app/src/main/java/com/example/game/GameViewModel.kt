@@ -25,6 +25,7 @@ import com.example.world.WorldManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,6 +34,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 sealed interface AiPanelUiState {
     data object Idle : AiPanelUiState
@@ -70,6 +74,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private var simLoopJob: Job? = null
     private var rendererRef: VoxelGLRenderer? = null
+    private val saveMutex = Mutex()
 
     init {
         viewModelScope.launch {
@@ -167,44 +172,57 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveAndExitToMenu() {
-        val sim = _activeSimulation.value ?: return
+        val sim = _activeSimulation.value
+        _activeSimulation.value = null
         simLoopJob?.cancel()
+        simLoopJob = null
         soundEngine.stopMusic()
         multiplayerEngine.disconnect()
-        viewModelScope.launch {
-            persistCurrentWorld(sim)
-            _activeSimulation.value = null
+        if (sim != null) {
+            sim.setModal(ActiveModal.NONE)
+            viewModelScope.launch(NonCancellable + Dispatchers.IO) {
+                persistCurrentWorld(sim)
+            }
         }
     }
 
     fun saveWorldNow() {
         val sim = _activeSimulation.value ?: return
-        viewModelScope.launch { persistCurrentWorld(sim) }
+        viewModelScope.launch(Dispatchers.IO) { persistCurrentWorld(sim) }
     }
 
     private suspend fun persistCurrentWorld(sim: GameSimulation) {
-        val hud = sim.hudState.value
-        sim.worldManager.saveAllModifiedChunks()
-        worldRepo.saveWorld(
-            WorldEntity(
-                worldId = sim.worldId,
-                name = hud.worldName,
-                seed = sim.worldManager.seed,
-                gameMode = hud.gameMode.name,
-                playerX = sim.px,
-                playerY = sim.py,
-                playerZ = sim.pz,
-                yawDeg = sim.yawDeg,
-                pitchDeg = sim.pitchDeg,
-                health = hud.health,
-                hunger = hud.hunger,
-                timeOfDay = hud.timeOfDay,
-                defeatedBossesCsv = hud.defeatedBossIds.joinToString(","),
-                inventoryJson = worldRepo.encodeSlots(hud.inventory, 36),
-                chestJson = worldRepo.encodeSlots(hud.chestSlots, 18),
-                lastPlayedMs = System.currentTimeMillis()
-            )
-        )
+        saveMutex.withLock {
+            try {
+                val hud = sim.hudState.value
+                withContext(Dispatchers.IO) {
+                    sim.worldManager.saveAllModifiedChunks()
+                }
+                worldRepo.saveWorld(
+                    WorldEntity(
+                        worldId = sim.worldId,
+                        name = hud.worldName,
+                        seed = sim.worldManager.seed,
+                        gameMode = hud.gameMode.name,
+                        playerX = sim.px,
+                        playerY = sim.py,
+                        playerZ = sim.pz,
+                        yawDeg = sim.yawDeg,
+                        pitchDeg = sim.pitchDeg,
+                        health = hud.health,
+                        hunger = hud.hunger,
+                        timeOfDay = hud.timeOfDay,
+                        defeatedBossesCsv = hud.defeatedBossIds.joinToString(","),
+                        inventoryJson = worldRepo.encodeSlots(hud.inventory, 36),
+                        chestJson = worldRepo.encodeSlots(hud.chestSlots, 18),
+                        lastPlayedMs = System.currentTimeMillis()
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun deleteWorld(worldId: String) {

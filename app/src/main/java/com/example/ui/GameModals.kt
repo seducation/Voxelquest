@@ -23,7 +23,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -33,8 +35,8 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -59,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,6 +106,8 @@ fun GameModalHost(
     onRunScout: () -> Unit,
     onRunBlueprint: (String) -> Unit,
     onRunConceptArt: (String) -> Unit,
+    onCustomizeHud: () -> Unit,
+    onResetHud: () -> Unit,
     onSaveNow: () -> Unit,
     onSaveAndExit: () -> Unit
 ) {
@@ -112,7 +117,7 @@ fun GameModalHost(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.72f))
-            .clickable(enabled = false) {}
+            .pointerInput(Unit) {}
             .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -181,14 +186,29 @@ fun GameModalHost(
                         ActiveModal.PAUSE -> PauseModalContent(
                             hud = hud,
                             sim = sim,
+                            onCustomizeHud = {
+                                sim.setModal(ActiveModal.NONE)
+                                onCustomizeHud()
+                            },
                             onSaveNow = onSaveNow,
                             onSaveAndExit = onSaveAndExit
                         )
-                        ActiveModal.SETTINGS -> SettingsPanelContent(
-                            settings = settings,
-                            onUpdateSettings = onUpdateSettings,
-                            onClose = { sim.setModal(ActiveModal.PAUSE) }
-                        )
+                        ActiveModal.SETTINGS -> Column(
+                            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                        ) {
+                            SettingsPanelContent(
+                                settings = settings,
+                                onUpdateSettings = onUpdateSettings,
+                                onClose = { sim.setModal(ActiveModal.PAUSE) },
+                                isThirdPerson = hud.isThirdPerson,
+                                onToggleCamera = { sim.toggleCameraView() },
+                                onCustomizeHud = {
+                                    sim.setModal(ActiveModal.NONE)
+                                    onCustomizeHud()
+                                },
+                                onResetHud = onResetHud
+                            )
+                        }
                         ActiveModal.NONE -> {}
                     }
                 }
@@ -752,12 +772,16 @@ private fun MultiplayerModalContent(
 private fun PauseModalContent(
     hud: HudState,
     sim: GameSimulation,
+    onCustomizeHud: () -> Unit,
     onSaveNow: () -> Unit,
     onSaveAndExit: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
@@ -767,16 +791,56 @@ private fun PauseModalContent(
         )
         Button(
             onClick = { sim.setModal(ActiveModal.NONE) },
-            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("pause_resume_button")
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pause_resume_button")
         ) {
             Text("Resume Adventure")
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = { sim.setModal(ActiveModal.DUNGEONS) },
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.weight(1f).height(46.dp).testTag("pause_dungeons_button")
+            ) {
+                Icon(Icons.Default.Explore, contentDescription = null, tint = VoxelAmber, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Dungeons", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+                onClick = { sim.setModal(ActiveModal.AI_ORACLE) },
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.weight(1f).height(46.dp).testTag("pause_ai_button")
+            ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = VoxelViolet, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Oracle", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+                onClick = { sim.setModal(ActiveModal.MULTIPLAYER) },
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.weight(1f).height(46.dp).testTag("pause_mp_button")
+            ) {
+                Icon(Icons.Default.Group, contentDescription = null, tint = VoxelCyan, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Co-op", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        OutlinedButton(
+            onClick = onCustomizeHud,
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pause_customize_hud_button")
+        ) {
+            Icon(Icons.Default.OpenWith, contentDescription = null, tint = VoxelEmerald)
+            Spacer(Modifier.width(8.dp))
+            Text("Move & Resize HUD Buttons")
         }
         OutlinedButton(
             onClick = {
                 onSaveNow()
                 sim.setModal(ActiveModal.NONE)
             },
-            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("pause_save_button")
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pause_save_button")
         ) {
             Icon(Icons.Default.Save, contentDescription = null)
             Spacer(Modifier.width(8.dp))
@@ -784,14 +848,14 @@ private fun PauseModalContent(
         }
         OutlinedButton(
             onClick = { sim.setModal(ActiveModal.SETTINGS) },
-            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("pause_settings_button")
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pause_settings_button")
         ) {
             Text("Game Settings")
         }
         Button(
             onClick = onSaveAndExit,
             colors = ButtonDefaults.buttonColors(containerColor = VoxelCrimson),
-            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("pause_exit_button")
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pause_exit_button")
         ) {
             Text("Save & Return to Title Menu", color = Color.White)
         }

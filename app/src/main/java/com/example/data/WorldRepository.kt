@@ -44,14 +44,16 @@ class WorldRepository(
                 InventorySlot(ItemRegistry.CRAFTING_TABLE, 16)
             )
         }
+        val offsetX = ((seed xor (seed ushr 16)) % 17L).toInt()
+        val offsetZ = (((seed * 31L) xor (seed ushr 11)) % 17L).toInt()
         val entity = WorldEntity(
             worldId = worldId,
             name = name.ifBlank { "New Frontier" },
             seed = seed,
             gameMode = mode.name,
-            playerX = 0.5f,
-            playerY = 44f,
-            playerZ = 0.5f,
+            playerX = offsetX + 0.5f,
+            playerY = -1f,
+            playerZ = offsetZ + 0.5f,
             yawDeg = 0f,
             pitchDeg = -8f,
             health = 20f,

@@ -6,13 +6,17 @@ import com.example.game.CraftingSystem
 import com.example.game.GameSimulation
 import com.example.game.InventorySlot
 import com.example.game.ItemRegistry
+import com.example.data.HudLayoutConfig
+import com.example.data.HudPosition
 import com.example.render.ChunkMeshBuilder
+import com.example.ui.VirtualJoystickMath
 import com.example.world.BlockType
 import com.example.world.Chunk
 import com.example.world.DungeonType
 import com.example.world.WorldGenerator
 import com.example.world.WorldManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,6 +94,8 @@ class VoxelGameUnitTest {
         val smeltIron = CraftingSystem.smeltingRecipes.first { it.id == "smelt_iron" }
         assertTrue(sim.smeltItem(smeltIron))
         assertEquals(1, CraftingSystem.countItem(sim.hudState.value.inventory, ItemRegistry.IRON_INGOT.id))
+        assertEquals(21, sim.hudState.value.minimap.gridSize)
+        assertEquals(21 * 21, sim.hudState.value.minimap.colors.size)
     }
 
     @Test
@@ -99,5 +105,77 @@ class VoxelGameUnitTest {
         val mesh = ChunkMeshBuilder.buildMesh(chunk) { _, _, _ -> BlockType.AIR }
         assertTrue(mesh.opaqueVertexCount > 0)
         assertNotNull(mesh.opaqueBuffer)
+    }
+
+    @Test
+    fun hudLayoutPositionsClampWithinScreenBounds() {
+        val outOfBounds = HudLayoutConfig(
+            dpad = HudPosition(-0.5f, 1.8f, 0.2f),
+            minimap = HudPosition(2.0f, -0.2f, 2.5f),
+            topMenu = HudPosition(1.4f, -0.3f, 3.0f)
+        ).clamped()
+        assertEquals(0f, outOfBounds.dpad.xFrac, 0.001f)
+        assertEquals(1f, outOfBounds.dpad.yFrac, 0.001f)
+        assertEquals(0.65f, outOfBounds.dpad.scale, 0.001f)
+        assertEquals(1f, outOfBounds.minimap.xFrac, 0.001f)
+        assertEquals(0f, outOfBounds.minimap.yFrac, 0.001f)
+        assertEquals(1.65f, outOfBounds.minimap.scale, 0.001f)
+        assertEquals(1f, outOfBounds.topMenu.xFrac, 0.001f)
+        assertEquals(0f, outOfBounds.topMenu.yFrac, 0.001f)
+        assertEquals(1.65f, outOfBounds.topMenu.scale, 0.001f)
+    }
+
+    @Test
+    fun virtualJoystickScalesSpeedAndArmsAutoSprintLockAtThreshold() {
+        val radius = 100f
+
+        // Inside deadzone -> zero movement
+        val idle = VirtualJoystickMath.evaluateDrag(dx = 4f, dy = -3f, outerRadiusPx = radius)
+        assertEquals(0f, idle.forward, 0.001f)
+        assertEquals(0f, idle.strafe, 0.001f)
+        assertFalse(idle.showSprintPrompt)
+        assertFalse(idle.isSprintLockArmed)
+
+        // Halfway right -> ~0.45 strafe, not armed
+        val walkRight = VirtualJoystickMath.evaluateDrag(dx = 50f, dy = 0f, outerRadiusPx = radius)
+        assertTrue(walkRight.strafe in 0.40f..0.55f)
+        assertEquals(0f, walkRight.forward, 0.001f)
+        assertFalse(walkRight.isSprintLockArmed)
+
+        // Past top edge (0.95x up) -> prompt visible, not yet locked (needs >= 1.3x)
+        val nearTop = VirtualJoystickMath.evaluateDrag(dx = 0f, dy = -95f, outerRadiusPx = radius)
+        assertTrue(nearTop.showSprintPrompt)
+        assertFalse(nearTop.isSprintLockArmed)
+
+        // Straight up >= 1.3x radius -> Sprint Lock armed
+        val armed = VirtualJoystickMath.evaluateDrag(dx = 5f, dy = -135f, outerRadiusPx = radius)
+        assertTrue(armed.showSprintPrompt)
+        assertTrue(armed.isSprintLockArmed)
+        assertEquals(1f, armed.forward, 0.01f)
+
+        // Pulling downward immediately disarms Sprint Lock
+        val pulledDown = VirtualJoystickMath.evaluateDrag(dx = 0f, dy = 40f, outerRadiusPx = radius)
+        assertFalse(pulledDown.showSprintPrompt)
+        assertFalse(pulledDown.isSprintLockArmed)
+        assertTrue(pulledDown.forward < 0f)
+    }
+
+    @Test
+    fun findSafeSpawnReturnsDryObstacleFreeGroundAcrossSeeds() {
+        val seeds = listOf(0L, 409281L, 123456L, 987654321L)
+        for (seed in seeds) {
+            val mgr = WorldManager("spawn_test_$seed", seed = seed)
+            val (sx, sy, sz) = mgr.findSafeSpawn(0, 0)
+            val bx = kotlin.math.floor(sx).toInt()
+            val by = kotlin.math.floor(sy).toInt()
+            val bz = kotlin.math.floor(sz).toInt()
+
+            assertTrue("Expected spawn Y ($by) above sea level for seed $seed", by > Chunk.SEA_LEVEL + 1)
+            val ground = mgr.getBlock(bx, by - 1, bz)
+            assertTrue("Expected solid ground at spawn for seed $seed, got $ground", ground.isSolid && !ground.isLiquid)
+            assertEquals("Expected air at feet for seed $seed", BlockType.AIR, mgr.getBlock(bx, by, bz))
+            assertEquals("Expected air at head for seed $seed", BlockType.AIR, mgr.getBlock(bx, by + 1, bz))
+            assertEquals("Expected air above head for seed $seed", BlockType.AIR, mgr.getBlock(bx, by + 2, bz))
+        }
     }
 }

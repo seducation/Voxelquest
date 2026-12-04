@@ -26,11 +26,20 @@ class VoxelGLRenderer(
         val camX: Float = 0f,
         val camY: Float = 42f,
         val camZ: Float = 0f,
+        val playerX: Float = 0f,
+        val playerY: Float = 40f,
+        val playerZ: Float = 0f,
         val yawDeg: Float = 0f,
         val pitchDeg: Float = 0f,
         val timeOfDay: Float = 0.25f, // 0..1 (0.25 = noon, 0.75 = midnight)
         val inWater: Boolean = false,
         val inLava: Boolean = false,
+        val isThirdPerson: Boolean = false,
+        val animTime: Float = 0f,
+        val walkAmount: Float = 0f,
+        val swingProgress: Float = 0f,
+        val heldItemColorHex: Long = 0xFF22D3EEL,
+        val heldIsWeaponOrTool: Boolean = true,
         val targetHit: RaycastHit? = null,
         val creatures: List<CreatureEntity> = emptyList(),
         val drops: List<DroppedItemEntity> = emptyList(),
@@ -176,10 +185,33 @@ class VoxelGLRenderer(
         val dirY = sin(pitchRad)
         val dirZ = cos(yawRad) * cos(pitchRad)
 
+        var eyeX = snap.camX
+        var eyeY = snap.camY
+        var eyeZ = snap.camZ
+        if (snap.isThirdPerson) {
+            var dist = 0.4f
+            val maxCamDist = 3.5f
+            while (dist <= maxCamDist) {
+                val tx = snap.camX - dirX * dist
+                val ty = snap.camY - dirY * dist + 0.35f
+                val tz = snap.camZ - dirZ * dist
+                val hitSolid = world?.getBlock(
+                    kotlin.math.floor(tx).toInt(),
+                    kotlin.math.floor(ty).toInt(),
+                    kotlin.math.floor(tz).toInt()
+                )?.isSolid == true
+                if (hitSolid) break
+                eyeX = tx
+                eyeY = ty
+                eyeZ = tz
+                dist += 0.25f
+            }
+        }
+
         Matrix.setLookAtM(
             viewMatrix, 0,
-            snap.camX, snap.camY, snap.camZ,
-            snap.camX + dirX, snap.camY + dirY, snap.camZ + dirZ,
+            eyeX, eyeY, eyeZ,
+            snap.camX + dirX * 2f, snap.camY + dirY * 2f, snap.camZ + dirZ * 2f,
             0f, 1f, 0f
         )
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
@@ -189,11 +221,36 @@ class VoxelGLRenderer(
             drawWorldChunks(world, snap, sunLevel, skyR, skyG, skyB)
         }
 
-        // Draw creatures, bosses, drops, and remote players
+        // Draw creatures, bosses, drops, remote players, and player 3D character / held arm
         entityRenderer.beginPass(skyR, skyG, skyB, snap.fogDistance)
         snap.creatures.forEach { entityRenderer.drawCreature(vpMatrix, it, sunLevel) }
         snap.drops.forEach { entityRenderer.drawDroppedItem(vpMatrix, it, sunLevel) }
         snap.remotePlayers.forEach { entityRenderer.drawRemotePlayer(vpMatrix, it, sunLevel) }
+        if (snap.isThirdPerson) {
+            entityRenderer.drawVoxelHero(
+                vp = vpMatrix,
+                x = snap.playerX,
+                y = snap.playerY,
+                z = snap.playerZ,
+                yawDeg = -snap.yawDeg,
+                animTime = snap.animTime,
+                walkAmount = snap.walkAmount,
+                swingProgress = snap.swingProgress,
+                armorColor = 0xFF334155L,
+                accentColor = 0xFF38BDF8L,
+                weaponColor = snap.heldItemColorHex,
+                lightLevel = sunLevel
+            )
+        } else {
+            entityRenderer.drawFirstPersonHeld(
+                projMatrix = projMatrix,
+                itemColor = snap.heldItemColorHex,
+                isWeaponOrTool = snap.heldIsWeaponOrTool,
+                swingProgress = snap.swingProgress,
+                bobPhase = snap.animTime * 7.5f * snap.walkAmount,
+                lightLevel = sunLevel
+            )
+        }
         entityRenderer.endPass()
 
         // Draw targeted block highlight wireframe
