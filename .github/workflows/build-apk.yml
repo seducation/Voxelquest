@@ -20,6 +20,9 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
       - name: Configure Android SDK & accept licenses
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -33,14 +36,15 @@ jobs:
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           mkdir -p "$SDK_DIR/licenses"
-          if ! grep -q "24333f8a63b6825ea9c5514f83c2829b004d1fee" "$SDK_DIR/licenses/android-sdk-license" 2>/dev/null; then
+          grep -q "24333f8a63b6825ea9c5514f83c2829b004d1fee" "$SDK_DIR/licenses/android-sdk-license" 2>/dev/null || \
             echo "24333f8a63b6825ea9c5514f83c2829b004d1fee" >> "$SDK_DIR/licenses/android-sdk-license"
-          fi
+          grep -q "84831b9409646a918e30573bab4c9c91346d8abd" "$SDK_DIR/licenses/android-sdk-preview-license" 2>/dev/null || \
+            echo "84831b9409646a918e30573bab4c9c91346d8abd" >> "$SDK_DIR/licenses/android-sdk-preview-license"
           SDKMANAGER=$(command -v sdkmanager || ls "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1 || true)
           if [ -n "$SDKMANAGER" ]; then
             set +o pipefail
             yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
-            "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-36.1" || "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-36" || true
+            "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "build-tools;36.0.0" "platforms;android-36.1" || true
           fi
 
       - name: Prepare debug keystore
@@ -56,10 +60,25 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build Debug APK & Run Unit Tests
+      - name: Build Debug APK
         run: |
-          chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest --tests "com.example.VoxelGameUnitTest" :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
+          if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
+          else
+            echo "gradle-wrapper.jar missing; bootstrapping Gradle 9.3.1"
+            curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-9.3.1-bin.zip
+            unzip -q /tmp/gradle.zip -d /tmp/gradle-dist
+            /tmp/gradle-dist/gradle-9.3.1/bin/gradle :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
+          fi
+
+      - name: Run unit tests
+        run: |
+          if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            ./gradlew :app:testDebugUnitTest --tests "com.example.VoxelGameUnitTest" --no-daemon --no-configuration-cache --stacktrace
+          else
+            /tmp/gradle-dist/gradle-9.3.1/bin/gradle :app:testDebugUnitTest --tests "com.example.VoxelGameUnitTest" --no-daemon --no-configuration-cache --stacktrace
+          fi
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v6
