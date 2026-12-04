@@ -86,6 +86,15 @@ data class HudState(
     val furnaceSmeltingProgress: Float = 0f,
     val furnaceFuelCount: Int = 0,
     val isThirdPerson: Boolean = false,
+    val hasNearbyWorkbench: Boolean = false,
+    val vitalityBuffSec: Float = 0f,
+    val heroLoadout: HeroLoadoutConfig = HeroLoadoutConfig(),
+    val skillCooldownSec: Float = 0f,
+    val skillCooldownMaxSec: Float = 1f,
+    val zombieWave: Int = 0,
+    val zombieKills: Int = 0,
+    val zombiesRemainingInWave: Int = 0,
+    val arenaRadius: Int = GameSimulation.ZOMBIE_ARENA_RADIUS,
     val recentEvents: List<String> = emptyList(),
     val minimap: MinimapSnapshot = MinimapSnapshot()
 )
@@ -106,7 +115,8 @@ class GameSimulation(
     initialTime: Float,
     initialInventory: List<InventorySlot?>,
     initialChest: List<InventorySlot?>,
-    initialDefeatedBosses: Set<String>
+    initialDefeatedBosses: Set<String>,
+    initialLoadout: HeroLoadoutConfig = HeroLoadoutConfig()
 ) {
     private val _hudState = MutableStateFlow(
         HudState(
@@ -160,8 +170,14 @@ class GameSimulation(
     // World entities
     val creatures = CopyOnWriteArrayList<CreatureEntity>()
     val drops = CopyOnWriteArrayList<DroppedItemEntity>()
+    val projectiles = CopyOnWriteArrayList<ProjectileEntity>()
     var remotePlayersProvider: () -> List<RemotePlayerAvatar> = { emptyList() }
     var onBlockChanged: (Int, Int, Int, Byte) -> Unit = { _, _, _, _ -> }
+
+    companion object {
+        const val ZOMBIE_ARENA_RADIUS = 16
+        const val ZOMBIE_ARENA_FLOOR_Y = 38
+    }
 
     private var nextEntityId = 1
     private var spawnTimer = 0f
@@ -173,6 +189,19 @@ class GameSimulation(
     private var lootedDungeonChests = mutableSetOf<String>()
     private var unlockedDungeonDoors = mutableSetOf<String>()
     private var targetHit: RaycastHit? = null
+    private var workbenchOpenedDirectly = false
+    private var nearbyWorkbenchCached = false
+    private var vitalityBuffTimer = 0f
+    private var frostAuraTimer = 0f
+    private var heroLoadout = initialLoadout
+    private var skillCooldownTimer = 0f
+    private var dashBuffTimer = 0f
+    private var zombieWave = 0
+    private var zombieKills = 0
+    private var zombiesPendingInWave = 0
+    private val pendingZombieQueue = ArrayDeque<CreatureKind>()
+    private var waveCooldownTimer = 0f
+    private val arenaBound = ZOMBIE_ARENA_RADIUS - 1.15f
     private var minimapTimer = 0f
     private var cachedMinimap = MinimapSnapshot()
     private var animClock = 0f
@@ -198,16 +227,68 @@ class GameSimulation(
 
     init {
         worldManager.updateActiveChunks(px, pz)
-        val (safeSx, safeSy, safeSz) = worldManager.findSafeSpawn(floor(px).toInt(), floor(pz).toInt())
-        spawnX = safeSx
-        spawnY = safeSy
-        spawnZ = safeSz
-        if (initialY < 0f || !isPositionSafeForPlayer(px, py, pz)) {
-            px = safeSx
-            py = safeSy
-            pz = safeSz
+        if (initialMode == GameMode.ZOMBIES) {
+            buildZombieArena()
+            val reqX = if (abs(px) < arenaBound) px else 0.5f
+            val reqZ = if (abs(pz) < arenaBound) pz else 0.5f
+            val surfY = max(
+                ZOMBIE_ARENA_FLOOR_Y.toFloat(),
+                worldManager.getSurfaceY(floor(reqX).toInt(), floor(reqZ).toInt()).toFloat()
+            )
+            spawnX = reqX
+            spawnY = surfY
+            spawnZ = reqZ
+            if (initialY < 0f || abs(px) > arenaBound || abs(pz) > arenaBound || py < surfY - 0.5f) {
+                px = spawnX
+                py = spawnY
+                pz = spawnZ
+            }
+        } else {
+            val (safeSx, safeSy, safeSz) = worldManager.findSafeSpawn(floor(px).toInt(), floor(pz).toInt())
+            spawnX = safeSx
+            spawnY = safeSy
+            spawnZ = safeSz
+            if (initialY < 0f || !isPositionSafeForPlayer(px, py, pz)) {
+                px = safeSx
+                py = safeSy
+                pz = safeSz
+            }
         }
         fallPeakY = py
+        val startArmor = heroLoadout.equippedArmor
+        val startMaxHp = if (heroLoadout.power == HeroPower.IRON_VITALITY) 26f else 20f
+        val startHp = if (heroLoadout.power == HeroPower.IRON_VITALITY && initialHealth >= 20f) {
+            26f
+        } else {
+            initialHealth.coerceAtMost(startMaxHp)
+        }
+        val baseHud = _hudState.value
+        _hudState.value = baseHud.copy(
+            maxHealth = startMaxHp,
+            health = startHp,
+            timeOfDay = if (initialMode == GameMode.ZOMBIES && initialTime == 0.25f) 0.72f else initialTime,
+            equippedArmor = startArmor ?: baseHud.equippedArmor,
+            armorDefense = startArmor?.defenseBonus ?: baseHud.armorDefense,
+            heroLoadout = heroLoadout,
+            skillCooldownSec = 0f,
+            skillCooldownMaxSec = heroLoadout.skill.cooldownSec
+        )
+        if (startArmor != null && initialMode != GameMode.CREATIVE &&
+            CraftingSystem.countItem(_hudState.value.inventory, startArmor.id) == 0
+        ) {
+            addItemToInventory(startArmor, 1)
+        }
+        if (initialMode == GameMode.ZOMBIES) {
+            if (CraftingSystem.countItem(_hudState.value.inventory, ItemRegistry.IRON_SWORD.id) == 0 &&
+                _hudState.value.inventory.none { it?.item?.category == ItemCategory.SWORD }
+            ) {
+                addItemToInventory(ItemRegistry.IRON_SWORD, 1)
+                addItemToInventory(ItemRegistry.COOKED_STEAK, 8)
+                addItemToInventory(ItemRegistry.GOLDEN_APPLE, 2)
+                addItemToInventory(ItemRegistry.TORCH, 4)
+            }
+            startNextZombieWave()
+        }
         cachedMinimap = buildMinimapSnapshot()
         syncHud()
     }
@@ -249,6 +330,15 @@ class GameSimulation(
         if (landSquash > 0f) {
             landSquash = (landSquash - dt * 4.2f).coerceAtLeast(0f)
         }
+        if (vitalityBuffTimer > 0f) {
+            vitalityBuffTimer = (vitalityBuffTimer - dt).coerceAtLeast(0f)
+        }
+        if (skillCooldownTimer > 0f) {
+            skillCooldownTimer = (skillCooldownTimer - dt).coerceAtLeast(0f)
+        }
+        if (dashBuffTimer > 0f) {
+            dashBuffTimer = (dashBuffTimer - dt).coerceAtLeast(0f)
+        }
 
         // Chunk streaming around player
         chunkUpdateTimer += dt
@@ -280,7 +370,8 @@ class GameSimulation(
         // Survival stats (hunger, regen, lava/void damage)
         stepSurvival(dt)
 
-        // Entities: spawning, AI, Boss battles, dropped items
+        // Entities: spawning, AI, Boss battles, projectiles, dropped items
+        stepProjectiles(dt)
         stepCreatures(dt)
         stepDrops(dt)
 
@@ -295,6 +386,7 @@ class GameSimulation(
         if (minimapTimer >= 0.25f) {
             minimapTimer = 0f
             cachedMinimap = buildMinimapSnapshot()
+            nearbyWorkbenchCached = isWorkbenchNearby()
         }
 
         syncHud(newTime)
@@ -394,15 +486,25 @@ class GameSimulation(
             stance = PlayerStance.STANDING
         }
 
+        val held = getHeldItem()
+        val armorId = _hudState.value.equippedArmor?.id
+        val swimMult = when {
+            held?.id == ItemRegistry.TRIDENT_DEEP.id && armorId == ItemRegistry.OCEAN_ARMOR.id -> 1.85f
+            armorId == ItemRegistry.OCEAN_ARMOR.id -> 1.65f
+            held?.id == ItemRegistry.TRIDENT_DEEP.id -> 1.50f
+            else -> 1f
+        }
+        val vitalityMult = if (vitalityBuffTimer > 0f) 1.25f else 1f
+        val powerSpeedMult = if (heroLoadout.power == HeroPower.SWIFT_STRIDE) 1.22f else 1f
         val effectiveSprint = isSprinting && stance == PlayerStance.STANDING && !isClimbing && !inWater
         val baseSpeed = when {
-            isFlying -> 11.5f
-            isClimbing -> 2.7f
-            inWater -> 3.6f
-            stance == PlayerStance.LYING -> 1.95f
-            stance == PlayerStance.CROUCHING -> 2.75f
-            effectiveSprint -> 7.6f
-            else -> 4.9f
+            isFlying -> 11.5f * vitalityMult * powerSpeedMult
+            isClimbing -> 2.7f * vitalityMult * powerSpeedMult
+            inWater -> 3.6f * swimMult * vitalityMult * powerSpeedMult
+            stance == PlayerStance.LYING -> 1.95f * vitalityMult * powerSpeedMult
+            stance == PlayerStance.CROUCHING -> 2.75f * vitalityMult * powerSpeedMult
+            effectiveSprint -> 7.6f * vitalityMult * powerSpeedMult
+            else -> 4.9f * vitalityMult * powerSpeedMult
         }
 
         val accel = if (floorBlock == BlockType.ICE && !isFlying && !isClimbing) 0.12f else 0.45f
@@ -436,22 +538,26 @@ class GameSimulation(
             fallPeakY = py
         } else if (inWater) {
             climbSpeedNorm = 0f
-            vy -= 6.5f * dt
-            if (inputJumpHeld) vy = 4.2f
+            val hasBuoyancy = held?.id == ItemRegistry.TRIDENT_DEEP.id || armorId == ItemRegistry.OCEAN_ARMOR.id
+            vy -= (if (armorId == ItemRegistry.OCEAN_ARMOR.id) 3.5f else 6.5f) * dt
+            if (inputJumpHeld) vy = if (hasBuoyancy) 5.8f else 4.2f
             if (inputDescendHeld) vy = -4.0f
-            vy = vy.coerceIn(-4.5f, 4.5f)
+            vy = vy.coerceIn(-4.5f, if (hasBuoyancy) 6.2f else 4.5f)
             fallPeakY = py
         } else {
             climbSpeedNorm = 0f
             vy -= 22f * dt
             if (inputJumpHeld && onGround) {
+                val voidJumpBoost = if (armorId == ItemRegistry.VOID_ARMOR.id) 1.1f else 0f
+                val strideJumpBoost = if (heroLoadout.power == HeroPower.SWIFT_STRIDE) 1.0f else 0f
+                val totalJumpBoost = voidJumpBoost + strideJumpBoost
                 if (stance == PlayerStance.LYING && canOccupyHeight(1.75f)) {
                     stance = PlayerStance.STANDING
-                    vy = 6.8f
+                    vy = 6.8f + totalJumpBoost
                 } else if (stance == PlayerStance.CROUCHING) {
-                    vy = 6.6f
+                    vy = 6.6f + totalJumpBoost
                 } else {
-                    vy = 8.2f
+                    vy = 8.2f + totalJumpBoost
                 }
                 onGround = false
                 soundEngine.playJump()
@@ -541,10 +647,13 @@ class GameSimulation(
         if (collidesAABB(px, py, pz, halfW, height)) {
             py = prevY
             if (dy < 0f) {
-                if (!onGround && _hudState.value.gameMode == GameMode.SURVIVAL && !inWater && !isFlying && !isClimbing) {
+                if (!onGround && _hudState.value.gameMode != GameMode.CREATIVE && !inWater && !isFlying && !isClimbing) {
                     val fallDist = fallPeakY - py
                     if (fallDist > 3.6f) {
-                        val dmg = ((fallDist - 3.6f) * 1.8f).coerceAtMost(18f)
+                        var dmg = ((fallDist - 3.6f) * 1.8f).coerceAtMost(18f)
+                        if (_hudState.value.equippedArmor?.id == ItemRegistry.VOID_ARMOR.id) {
+                            dmg *= 0.4f
+                        }
                         applyPlayerDamage(dmg, "Fell from a high ledge")
                     }
                 }
@@ -555,6 +664,19 @@ class GameSimulation(
         } else {
             onGround = false
             if (py > fallPeakY) fallPeakY = py
+        }
+
+        if (_hudState.value.gameMode == GameMode.ZOMBIES) {
+            val clampedX = px.coerceIn(-arenaBound, arenaBound)
+            if (clampedX != px) {
+                px = clampedX
+                vx = 0f
+            }
+            val clampedZ = pz.coerceIn(-arenaBound, arenaBound)
+            if (clampedZ != pz) {
+                pz = clampedZ
+                vz = 0f
+            }
         }
 
         if (py < 1f) {
@@ -583,7 +705,7 @@ class GameSimulation(
     private fun stepSurvival(dt: Float) {
         val hud = _hudState.value
         if (hud.gameMode == GameMode.CREATIVE) {
-            _hudState.value = hud.copy(health = 20f, hunger = 20f)
+            _hudState.value = hud.copy(health = hud.maxHealth, hunger = 20f)
             return
         }
 
@@ -605,9 +727,15 @@ class GameSimulation(
             newHealth = (newHealth + 0.55f * dt).coerceAtMost(hud.maxHealth)
         }
 
-        // Jungle Armor passive regeneration
+        // Jungle Armor, Aether Vitality & Juggernaut Heart passive regeneration
         if (hud.equippedArmor?.id == ItemRegistry.JUNGLE_ARMOR.id && newHealth < hud.maxHealth) {
             newHealth = (newHealth + 0.45f * dt).coerceAtMost(hud.maxHealth)
+        }
+        if (vitalityBuffTimer > 0f && newHealth < hud.maxHealth) {
+            newHealth = (newHealth + 0.50f * dt).coerceAtMost(hud.maxHealth)
+        }
+        if (heroLoadout.power == HeroPower.IRON_VITALITY && newHealth < hud.maxHealth) {
+            newHealth = (newHealth + 0.35f * dt).coerceAtMost(hud.maxHealth)
         }
 
         if (newHealth <= 0f) {
@@ -619,20 +747,30 @@ class GameSimulation(
     }
 
     fun respawnPlayer() {
-        val (safeSx, safeSy, safeSz) = worldManager.findSafeSpawn(floor(spawnX).toInt(), floor(spawnZ).toInt())
-        spawnX = safeSx
-        spawnY = safeSy
-        spawnZ = safeSz
-        px = safeSx
-        py = safeSy
-        pz = safeSz
+        if (_hudState.value.gameMode == GameMode.ZOMBIES) {
+            px = 0.5f
+            py = ZOMBIE_ARENA_FLOOR_Y.toFloat()
+            pz = 0.5f
+        } else {
+            val (safeSx, safeSy, safeSz) = worldManager.findSafeSpawn(floor(spawnX).toInt(), floor(spawnZ).toInt())
+            spawnX = safeSx
+            spawnY = safeSy
+            spawnZ = safeSz
+            px = safeSx
+            py = safeSy
+            pz = safeSz
+        }
         vx = 0f; vy = 0f; vz = 0f
         fallPeakY = py
         _hudState.value = _hudState.value.copy(
-            health = 20f,
+            health = _hudState.value.maxHealth,
             hunger = 20f,
             isDead = false,
-            statusBanner = "Respawned at Safe Camp!"
+            statusBanner = if (_hudState.value.gameMode == GameMode.ZOMBIES) {
+                "Respawned in Arena — Wave $zombieWave!"
+            } else {
+                "Respawned at Safe Camp!"
+            }
         )
         bannerTimer = 3.0f
     }
@@ -757,14 +895,42 @@ class GameSimulation(
         _hudState.value = _hudState.value.copy(isThirdPerson = isThirdPerson)
     }
 
+    fun isWorkbenchNearby(): Boolean {
+        val cx = floor(px).toInt()
+        val cy = floor(py).toInt()
+        val cz = floor(pz).toInt()
+        for (dx in -6..6) {
+            for (dy in -4..4) {
+                for (dz in -6..6) {
+                    if (worldManager.getBlock(cx + dx, cy + dy, cz + dz) == BlockType.CRAFTING_TABLE) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     fun setModal(modal: ActiveModal) {
         isMiningHeld = false
-        _hudState.value = _hudState.value.copy(activeModal = modal)
+        if (modal != ActiveModal.CRAFTING) {
+            workbenchOpenedDirectly = false
+        }
+        nearbyWorkbenchCached = isWorkbenchNearby()
+        _hudState.value = _hudState.value.copy(
+            activeModal = modal,
+            hasNearbyWorkbench = _hudState.value.gameMode == GameMode.CREATIVE || workbenchOpenedDirectly || nearbyWorkbenchCached
+        )
     }
 
     fun attackOrTapBreak() {
         swingAnim = 1.0f
-        val hitCreature = raycastCreature(maxDist = if (isRangedEquipped()) 14f else 4.8f)
+        val held = getHeldItem()
+        if (held != null && held.category == ItemCategory.RANGED) {
+            fireHeldProjectile(held)
+            return
+        }
+        val hitCreature = raycastCreature(maxDist = 4.8f)
         if (hitCreature != null) {
             damageCreature(hitCreature)
             return
@@ -783,6 +949,10 @@ class GameSimulation(
         if (swingAnim <= 0.05f) swingAnim = 1.0f
         val hit = targetHit ?: run { miningDamage = 0f; return }
         if (hit.blockType == BlockType.BEDROCK) return
+        if (_hudState.value.gameMode == GameMode.ZOMBIES && isProtectedArenaBlock(hit.blockX, hit.blockY, hit.blockZ)) {
+            miningDamage = 0f
+            return
+        }
         if (_hudState.value.gameMode == GameMode.CREATIVE) {
             breakBlockAt(hit.blockX, hit.blockY, hit.blockZ, hit.blockType)
             miningDamage = 0f
@@ -794,7 +964,8 @@ class GameSimulation(
             miningDamage = 0f
         }
         val held = getHeldItem()
-        val power = held?.miningPower ?: 1f
+        val hasteMult = if (heroLoadout.power == HeroPower.MINER_HASTE) 1.45f else 1f
+        val power = (held?.miningPower ?: 1f) * hasteMult
         miningDamage += (power * dt) / hit.blockType.hardness.coerceAtLeast(0.2f)
         if (miningDamage >= 1f) {
             miningDamage = 0f
@@ -803,10 +974,11 @@ class GameSimulation(
     }
 
     private fun breakBlockAt(bx: Int, by: Int, bz: Int, type: BlockType) {
+        if (_hudState.value.gameMode == GameMode.ZOMBIES && isProtectedArenaBlock(bx, by, bz)) return
         worldManager.setBlock(bx, by, bz, BlockType.AIR)
         onBlockChanged(bx, by, bz, BlockType.AIR.id)
         soundEngine.playBlockBreak()
-        if (_hudState.value.gameMode == GameMode.SURVIVAL) {
+        if (_hudState.value.gameMode != GameMode.CREATIVE) {
             val dropItem = ItemRegistry.dropForBlock(type) ?: return
             drops.add(
                 DroppedItemEntity(
@@ -827,7 +999,9 @@ class GameSimulation(
         if (hit != null) {
             when (hit.blockType) {
                 BlockType.CRAFTING_TABLE -> {
+                    workbenchOpenedDirectly = true
                     setModal(ActiveModal.CRAFTING)
+                    showBanner("Crafting Table Active — 3×3 Recipes Unlocked!")
                     return
                 }
                 BlockType.FURNACE -> {
@@ -859,6 +1033,61 @@ class GameSimulation(
             equipArmor(held)
             return
         }
+        if (held.category == ItemCategory.RANGED || held.id == ItemRegistry.TRIDENT_DEEP.id) {
+            fireHeldProjectile(held)
+            return
+        }
+        if (held.category == ItemCategory.KEY) {
+            useDungeonKey(held)
+            return
+        }
+        if (held.id == ItemRegistry.AETHER_CRYSTAL.id) {
+            val hud = _hudState.value
+            val healed = (hud.health + 6f).coerceAtMost(hud.maxHealth)
+            vitalityBuffTimer = max(vitalityBuffTimer, 10f)
+            useAnim = 0.9f
+            _hudState.value = hud.copy(health = healed, vitalityBuffSec = vitalityBuffTimer)
+            if (hud.gameMode == GameMode.SURVIVAL) {
+                consumeFromSlot(hud.selectedSlot, 1)
+            }
+            soundEngine.playSuccess()
+            showBanner("Aether Crystal Surge! +6 HP & Swiftness")
+            return
+        }
+        if (held.id == ItemRegistry.BONE.id) {
+            val nearbyPassive = creatures
+                .filter { it.kind.disposition == CreatureDisposition.PASSIVE }
+                .minByOrNull { c ->
+                    val dx = c.x - px
+                    val dz = c.z - pz
+                    dx * dx + dz * dz
+                }
+            val hud = _hudState.value
+            if (nearbyPassive != null) {
+                val dx = nearbyPassive.x - px
+                val dz = nearbyPassive.z - pz
+                if (dx * dx + dz * dz <= 30f) {
+                    val gift = if (nearbyPassive.kind == CreatureKind.SHEEP) ItemRegistry.WOOL else ItemRegistry.APPLE
+                    addItemToInventory(gift, 1)
+                    _hudState.value = hud.copy(health = (hud.health + 2f).coerceAtMost(hud.maxHealth))
+                    if (hud.gameMode == GameMode.SURVIVAL) consumeFromSlot(hud.selectedSlot, 1)
+                    useAnim = 0.85f
+                    soundEngine.playSuccess()
+                    showBanner("Befriended ${nearbyPassive.kind.displayName}! +2 HP & ${gift.displayName}")
+                    return
+                }
+            }
+            _hudState.value = hud.copy(health = (hud.health + 1f).coerceAtMost(hud.maxHealth))
+            if (hud.gameMode == GameMode.SURVIVAL) consumeFromSlot(hud.selectedSlot, 1)
+            useAnim = 0.7f
+            soundEngine.playSuccess()
+            showBanner("Ancient Bone Rallied! +1 HP")
+            return
+        }
+        if (held.id == ItemRegistry.COAL.id) {
+            showBanner("Coal Fuel ready — tap a Smelter Furnace to smelt ores!")
+            return
+        }
 
         val placeBlock = held.placeBlock ?: return
         val target = hit ?: return
@@ -874,12 +1103,57 @@ class GameSimulation(
 
         worldManager.setBlock(target.placeX, target.placeY, target.placeZ, placeBlock)
         onBlockChanged(target.placeX, target.placeY, target.placeZ, placeBlock.id)
+        if (placeBlock == BlockType.CRAFTING_TABLE) {
+            nearbyWorkbenchCached = true
+            showBanner("Crafting Table placed — 3×3 Recipes Unlocked!")
+        }
         useAnim = 0.85f
         soundEngine.playBlockPlace()
 
-        if (_hudState.value.gameMode == GameMode.SURVIVAL) {
+        if (_hudState.value.gameMode != GameMode.CREATIVE) {
             consumeFromSlot(_hudState.value.selectedSlot, 1)
         }
+    }
+
+    private fun useDungeonKey(key: GameItem) {
+        val dungeon = DungeonType.entries.firstOrNull { it.specialKeyId == key.id } ?: return
+        // First scan nearby blocks (within 8 blocks) for a LOCKED_DOOR matching this dungeon
+        val cx = floor(px).toInt()
+        val cy = floor(py).toInt()
+        val cz = floor(pz).toInt()
+        val nearDungeon = findNearestDungeon(px, pz)
+        if (nearDungeon == dungeon) {
+            for (dx in -8..8) {
+                for (dy in -4..4) {
+                    for (dz in -8..8) {
+                        if (worldManager.getBlock(cx + dx, cy + dy, cz + dz) == BlockType.LOCKED_DOOR) {
+                            handleLockedDoorInteract(cx + dx, cy + dy, cz + dz)
+                            return
+                        }
+                    }
+                }
+            }
+        }
+        // Otherwise act as a Vault Compass pointing toward that dungeon
+        val dx = dungeon.centerX + 0.5f - px
+        val dz = dungeon.centerZ + 0.5f - pz
+        val dist = sqrt(dx * dx + dz * dz).toInt()
+        val bearing = Math.toDegrees(atan2(dx.toDouble(), dz.toDouble())).let { deg ->
+            val norm = ((deg % 360.0) + 360.0) % 360.0
+            when {
+                norm < 22.5 || norm >= 337.5 -> "South"
+                norm < 67.5 -> "South-East"
+                norm < 112.5 -> "East"
+                norm < 157.5 -> "North-East"
+                norm < 202.5 -> "North"
+                norm < 247.5 -> "North-West"
+                norm < 292.5 -> "West"
+                else -> "South-West"
+            }
+        }
+        useAnim = 0.65f
+        soundEngine.playSuccess()
+        showBanner("${key.displayName}: ${dungeon.displayName} is ${dist}m $bearing")
     }
 
     private fun handleChestInteract(bx: Int, by: Int, bz: Int) {
@@ -965,26 +1239,152 @@ class GameSimulation(
         val hud = _hudState.value
         val newHunger = (hud.hunger + food.hungerRestore).coerceAtMost(hud.maxHunger)
         val newHealth = (hud.health + food.healthRestore).coerceAtMost(hud.maxHealth)
+        if (food.id == ItemRegistry.GOLDEN_APPLE.id) {
+            vitalityBuffTimer = max(vitalityBuffTimer, 15f)
+        }
         useAnim = 1.0f
-        _hudState.value = hud.copy(health = newHealth, hunger = newHunger)
+        _hudState.value = hud.copy(
+            health = newHealth,
+            hunger = newHunger,
+            vitalityBuffSec = vitalityBuffTimer
+        )
         if (hud.gameMode == GameMode.SURVIVAL) {
             consumeFromSlot(hud.selectedSlot, 1)
         }
         soundEngine.playSuccess()
-        showBanner("Consumed ${food.displayName}")
+        val msg = if (food.id == ItemRegistry.GOLDEN_APPLE.id) {
+            "Sunforged Vitality Surge! Speed, Regen & Armor Boost"
+        } else {
+            "Consumed ${food.displayName}"
+        }
+        showBanner(msg)
     }
 
     fun equipArmor(armor: GameItem) {
+        heroLoadout = heroLoadout.copy(equippedArmorId = armor.id)
         _hudState.value = _hudState.value.copy(
             equippedArmor = armor,
-            armorDefense = armor.defenseBonus
+            armorDefense = armor.defenseBonus,
+            heroLoadout = heroLoadout
         )
         soundEngine.playSuccess()
-        showBanner("Equipped ${armor.displayName}")
+        val effectNote = if (armor.specialEffect.isNotEmpty()) " (${armor.specialEffect})" else ""
+        showBanner("Equipped ${armor.displayName}$effectNote")
+    }
+
+    fun updateLoadout(newLoadout: HeroLoadoutConfig) {
+        val armorChanged = newLoadout.equippedArmorId != heroLoadout.equippedArmorId
+        heroLoadout = newLoadout
+        val newMaxHp = if (newLoadout.power == HeroPower.IRON_VITALITY) 26f else 20f
+        val cur = _hudState.value
+        val nextArmor = if (armorChanged) newLoadout.equippedArmor else cur.equippedArmor
+        _hudState.value = cur.copy(
+            maxHealth = newMaxHp,
+            health = cur.health.coerceAtMost(newMaxHp),
+            equippedArmor = nextArmor,
+            armorDefense = nextArmor?.defenseBonus ?: 0f,
+            heroLoadout = heroLoadout,
+            skillCooldownMaxSec = heroLoadout.skill.cooldownSec
+        )
+        syncHud()
+    }
+
+    fun triggerActiveSkill(): Boolean {
+        val hud = _hudState.value
+        if (hud.isDead || hud.activeModal != ActiveModal.NONE) return false
+        if (skillCooldownTimer > 0f) {
+            showBanner("${heroLoadout.skill.displayName} recharging (${skillCooldownTimer.toInt() + 1}s)")
+            return false
+        }
+        val skill = heroLoadout.skill
+        skillCooldownTimer = skill.cooldownSec
+        swingAnim = 1.0f
+        useAnim = 1.0f
+        when (skill) {
+            HeroSkill.KNIGHT_SLASH -> {
+                val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
+                val fwdX = -sin(yawRad)
+                val fwdZ = cos(yawRad)
+                vx += fwdX * 5.5f
+                vz += fwdZ * 5.5f
+                val target = creatures
+                    .filter { it.kind.disposition != CreatureDisposition.PASSIVE }
+                    .mapNotNull { c ->
+                        val dx = c.x - px
+                        val dz = c.z - pz
+                        val dist = sqrt(dx * dx + dz * dz)
+                        if (dist <= 5.4f && dist > 0.05f) {
+                            val dot = (dx * fwdX + dz * fwdZ) / dist
+                            if (dot >= 0.35f) c to dist else null
+                        } else null
+                    }
+                    .minByOrNull { it.second }?.first
+                if (target != null) {
+                    damageCreature(target, customDamage = 12f, customItemId = "skill_knight_slash")
+                    soundEngine.playSuccess()
+                } else {
+                    soundEngine.playAttack()
+                }
+                showBanner("${skill.displayName}!")
+            }
+            HeroSkill.WHIRLWIND_CLEAVE -> {
+                var hits = 0
+                for (c in creatures.toList()) {
+                    if (c.kind.disposition == CreatureDisposition.PASSIVE) continue
+                    val dx = c.x - px
+                    val dz = c.z - pz
+                    if (dx * dx + dz * dz <= 4.2f * 4.2f) {
+                        damageCreature(c, customDamage = 18f, customItemId = "skill_whirlwind")
+                        hits++
+                    }
+                }
+                soundEngine.playAttack()
+                showBanner(if (hits > 0) "Whirlwind Cleave struck $hits foes!" else "Whirlwind Cleave!")
+            }
+            HeroSkill.SHADOW_DASH -> {
+                val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
+                val fwdX = -sin(yawRad)
+                val fwdZ = cos(yawRad)
+                vx = fwdX * 14f
+                vz = fwdZ * 14f
+                dashBuffTimer = 4f
+                vitalityBuffTimer = max(vitalityBuffTimer, 4f)
+                soundEngine.playJump()
+                showBanner("Phantom Dash! +Swiftness & Ward")
+            }
+            HeroSkill.ARCANE_NOVA -> {
+                var hits = 0
+                for (c in creatures.toList()) {
+                    if (c.kind.disposition == CreatureDisposition.PASSIVE) continue
+                    val dx = c.x - px
+                    val dz = c.z - pz
+                    if (dx * dx + dz * dz <= 5.5f * 5.5f) {
+                        damageCreature(c, customDamage = 22f, customItemId = "skill_arcane_nova")
+                        c.chillTimer = max(c.chillTimer, 4.0f)
+                        hits++
+                    }
+                }
+                soundEngine.playBossRoar()
+                showBanner(if (hits > 0) "Arcane Shockwave blasted & chilled $hits foes!" else "Arcane Shockwave!")
+            }
+            HeroSkill.HEALING_AURA -> {
+                val healed = (hud.health + 8f).coerceAtMost(hud.maxHealth)
+                vitalityBuffTimer = max(vitalityBuffTimer, 6f)
+                _hudState.value = hud.copy(health = healed, vitalityBuffSec = vitalityBuffTimer)
+                soundEngine.playSuccess()
+                showBanner("Vitality Mend! +8 HP & 6s Surge")
+            }
+        }
+        syncHud()
+        return true
     }
 
     fun craftRecipe(recipe: CraftingRecipe): Boolean {
         val hud = _hudState.value
+        if (hud.gameMode == GameMode.SURVIVAL && recipe.requiresWorkbench && !isWorkbenchNearby() && !workbenchOpenedDirectly) {
+            showBanner("Place & use a Crafting Table for 3×3 recipes!")
+            return false
+        }
         if (hud.gameMode == GameMode.SURVIVAL && !CraftingSystem.canCraft(recipe, hud.inventory)) {
             return false
         }
@@ -1098,18 +1498,150 @@ class GameSimulation(
         return best
     }
 
-    private fun damageCreature(c: CreatureEntity) {
+    fun fireHeldProjectile(item: GameItem): Boolean {
+        val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
+        val pitchRad = Math.toRadians(pitchDeg.toDouble()).toFloat()
+        val dx = -sin(yawRad) * cos(pitchRad)
+        val dy = sin(pitchRad)
+        val dz = cos(yawRad) * cos(pitchRad)
+        val speed = when (item.id) {
+            ItemRegistry.SHADOW_STAFF.id -> 24f
+            ItemRegistry.TRIDENT_DEEP.id -> 21f
+            else -> 22f
+        }
+        val gravity = when (item.id) {
+            ItemRegistry.SHADOW_STAFF.id -> 0.5f
+            ItemRegistry.TRIDENT_DEEP.id -> 3.4f
+            else -> 5.5f
+        }
+        val splash = if (item.id == ItemRegistry.SHADOW_STAFF.id) 2.6f else 0f
+        val dmg = if (item.id == ItemRegistry.TRIDENT_DEEP.id) item.attackDamage * 0.9f else item.attackDamage
+        projectiles.add(
+            ProjectileEntity(
+                id = nextEntityId++,
+                itemId = item.id,
+                x = px + dx * 0.7f,
+                y = py + currentEyeHeight - 0.12f + dy * 0.7f,
+                z = pz + dz * 0.7f,
+                vx = dx * speed,
+                vy = dy * speed + if (gravity > 2f) 1.2f else 0f,
+                vz = dz * speed,
+                damage = dmg,
+                colorHex = item.tintHex,
+                gravity = gravity,
+                splashRadius = splash,
+                appliesChill = (item.id == ItemRegistry.TRIDENT_DEEP.id),
+                appliesBurn = (item.id == ItemRegistry.NATURE_BOW.id || item.id == ItemRegistry.SHADOW_STAFF.id)
+            )
+        )
+        swingAnim = 1.0f
+        useAnim = 0.85f
+        soundEngine.playAttack()
+        return true
+    }
+
+    private fun stepProjectiles(dt: Float) {
+        val iter = projectiles.iterator()
+        while (iter.hasNext()) {
+            val p = iter.next()
+            p.age += dt
+            if (p.age >= p.maxAge) {
+                projectiles.remove(p)
+                continue
+            }
+            p.vy -= p.gravity * dt
+            val nx = p.x + p.vx * dt
+            val ny = p.y + p.vy * dt
+            val nz = p.z + p.vz * dt
+
+            var hitCreature: CreatureEntity? = null
+            for (c in creatures) {
+                val dx = nx - c.x
+                val dy = ny - (c.y + c.kind.scale * 0.85f)
+                val dz = nz - c.z
+                val hitR = c.kind.scale * 0.85f + 0.55f
+                if (dx * dx + dy * dy + dz * dz <= hitR * hitR) {
+                    hitCreature = c
+                    break
+                }
+            }
+
+            if (hitCreature != null) {
+                damageCreature(hitCreature, customDamage = p.damage, customItemId = p.itemId)
+                if (p.appliesChill) hitCreature.chillTimer = max(hitCreature.chillTimer, 3.5f)
+                if (p.appliesBurn) hitCreature.burnTimer = max(hitCreature.burnTimer, 3.5f)
+                if (p.splashRadius > 0f) {
+                    applyProjectileSplash(nx, ny, nz, p, excludeId = hitCreature.id)
+                }
+                projectiles.remove(p)
+                continue
+            }
+
+            val hitBlock = worldManager.getBlock(floor(nx).toInt(), floor(ny).toInt(), floor(nz).toInt())
+            if (hitBlock.isSolid) {
+                if (p.splashRadius > 0f) {
+                    applyProjectileSplash(nx, ny, nz, p, excludeId = -1)
+                }
+                soundEngine.playHit()
+                projectiles.remove(p)
+                continue
+            }
+
+            p.x = nx
+            p.y = ny
+            p.z = nz
+        }
+    }
+
+    private fun applyProjectileSplash(sx: Float, sy: Float, sz: Float, p: ProjectileEntity, excludeId: Int) {
+        val rSq = p.splashRadius * p.splashRadius
+        for (c in creatures.toList()) {
+            if (c.id == excludeId) continue
+            val dx = c.x - sx
+            val dy = (c.y + c.kind.scale * 0.7f) - sy
+            val dz = c.z - sz
+            if (dx * dx + dy * dy + dz * dz <= rSq) {
+                damageCreature(c, customDamage = p.damage * 0.55f, customItemId = p.itemId)
+                if (p.appliesBurn) c.burnTimer = max(c.burnTimer, 3.0f)
+            }
+        }
+    }
+
+    private fun damageCreature(c: CreatureEntity, customDamage: Float? = null, customItemId: String? = null) {
         val held = getHeldItem()
-        var dmg = held?.attackDamage ?: 2.5f
-        // Apply Boss weakness/resistance flavor
+        val itemId = customItemId ?: held?.id
+        var dmg = customDamage ?: (held?.attackDamage ?: 2.5f)
+        val armorId = _hudState.value.equippedArmor?.id
+        if (armorId == ItemRegistry.VOID_ARMOR.id) {
+            dmg *= 1.15f
+        }
+        if (heroLoadout.power == HeroPower.TITAN_MIGHT) {
+            dmg *= 1.25f
+        }
+        if (itemId == ItemRegistry.TRIDENT_DEEP.id &&
+            (inWater || c.kind == CreatureKind.BOSS_KRAKEN || c.kind == CreatureKind.DROWNED_WARRIOR)
+        ) {
+            dmg *= 1.45f
+        }
+        // Boss weaknesses & shatter
         if (c.kind.disposition == CreatureDisposition.BOSS) {
-            if (held?.id == ItemRegistry.VOID_SWORD.id || held?.id == ItemRegistry.CRYSTAL_SWORD.id) {
+            if (itemId == ItemRegistry.VOID_SWORD.id) {
+                dmg *= if (c.isEnraged) 1.5f else 1.35f
+            } else if (itemId == ItemRegistry.CRYSTAL_SWORD.id) {
                 dmg *= 1.35f
-            } else if (c.kind == CreatureKind.BOSS_INFERNO_DRAGON && held?.id == ItemRegistry.ICE_BLADE.id) {
+            } else if (c.kind == CreatureKind.BOSS_INFERNO_DRAGON && itemId == ItemRegistry.ICE_BLADE.id) {
                 dmg *= 1.5f
-            } else if (c.kind == CreatureKind.BOSS_FROST_KING && held?.id == ItemRegistry.FIRE_SWORD.id) {
+            } else if (c.kind == CreatureKind.BOSS_FROST_KING && itemId == ItemRegistry.FIRE_SWORD.id) {
                 dmg *= 1.5f
             }
+        }
+
+        // Weapon elemental status effects
+        if (itemId == ItemRegistry.ICE_BLADE.id) {
+            c.chillTimer = max(c.chillTimer, 4.5f)
+        }
+        if (itemId == ItemRegistry.FIRE_SWORD.id) {
+            c.burnTimer = max(c.burnTimer, 4.0f)
         }
 
         c.hp -= dmg
@@ -1122,6 +1654,27 @@ class GameSimulation(
         c.vy = 2.8f
         soundEngine.playHit()
 
+        // Dark Armor lifesteal
+        if (armorId == ItemRegistry.DARK_ARMOR.id && _hudState.value.gameMode != GameMode.CREATIVE) {
+            val hud = _hudState.value
+            val heal = (dmg * 0.20f).coerceIn(0.5f, 4f)
+            _hudState.value = hud.copy(health = (hud.health + heal).coerceAtMost(hud.maxHealth))
+        }
+
+        // Melee weapon cleave arcs (Fire Sword Magma Cleave, Crystal Sword Arcane Cleave)
+        if (customDamage == null && (itemId == ItemRegistry.FIRE_SWORD.id || itemId == ItemRegistry.CRYSTAL_SWORD.id)) {
+            val cleaveR = if (itemId == ItemRegistry.CRYSTAL_SWORD.id) 3.0f else 2.5f
+            val cleaveFrac = if (itemId == ItemRegistry.CRYSTAL_SWORD.id) 0.50f else 0.45f
+            for (other in creatures.toList()) {
+                if (other.id == c.id) continue
+                val ox = other.x - c.x
+                val oz = other.z - c.z
+                if (ox * ox + oz * oz <= cleaveR * cleaveR) {
+                    damageCreature(other, customDamage = dmg * cleaveFrac, customItemId = itemId)
+                }
+            }
+        }
+
         if (c.hp <= 0f) {
             creatures.remove(c)
             handleCreatureDefeated(c)
@@ -1130,14 +1683,36 @@ class GameSimulation(
 
     private fun handleCreatureDefeated(c: CreatureEntity) {
         pushEvent("Slain ${c.kind.displayName}")
+        val isZombieMode = _hudState.value.gameMode == GameMode.ZOMBIES
+        if (isZombieMode && c.kind.disposition != CreatureDisposition.PASSIVE) {
+            zombieKills++
+        }
         when (c.kind) {
             CreatureKind.COW, CreatureKind.PIG -> addItemOrDrop(c, ItemRegistry.RAW_MEAT, 2)
             CreatureKind.SHEEP -> addItemOrDrop(c, ItemRegistry.WOOL, 2)
             CreatureKind.CHICKEN -> addItemOrDrop(c, ItemRegistry.RAW_MEAT, 1)
-            CreatureKind.ZOMBIE, CreatureKind.SKELETON, CreatureKind.SPIDER -> addItemOrDrop(c, ItemRegistry.BONE, 1)
+            CreatureKind.ZOMBIE, CreatureKind.ZOMBIE_RUNNER -> {
+                addItemOrDrop(c, if (isZombieMode) ItemRegistry.COOKED_STEAK else ItemRegistry.BONE, 1)
+            }
+            CreatureKind.ZOMBIE_BRUTE -> {
+                addItemOrDrop(c, ItemRegistry.GOLDEN_APPLE, 1)
+            }
+            CreatureKind.SKELETON, CreatureKind.SPIDER -> addItemOrDrop(c, ItemRegistry.BONE, 1)
             CreatureKind.MAGMA_IMP -> addItemOrDrop(c, ItemRegistry.GOLD_INGOT, 1)
             CreatureKind.FROST_WRAITH -> addItemOrDrop(c, ItemRegistry.DIAMOND, 1)
             CreatureKind.DROWNED_WARRIOR -> addItemOrDrop(c, ItemRegistry.PRISMARINE_BRICK, 2)
+            CreatureKind.BOSS_ZOMBIE_BUTCHER -> {
+                addItemToInventory(ItemRegistry.DIAMOND_SWORD, 1)
+                addItemToInventory(ItemRegistry.GOLDEN_APPLE, 1)
+                soundEngine.playSuccess()
+                showBanner("ZOMBIE BOSS SLAIN! Zombie Butcher defeated! Earned Diamond Sword!")
+            }
+            CreatureKind.BOSS_PLAGUE_TYRANT -> {
+                addItemToInventory(ItemRegistry.FIRE_SWORD, 1)
+                addItemToInventory(ItemRegistry.GOLDEN_APPLE, 2)
+                soundEngine.playSuccess()
+                showBanner("APEX ZOMBIE BOSS SLAIN! Plague Overlord defeated! Earned Fire Sword!")
+            }
             CreatureKind.BOSS_ANCIENT_GUARDIAN -> grantBossVictory(c.kind, ItemRegistry.GUARDIAN_ARMOR)
             CreatureKind.BOSS_INFERNO_DRAGON -> grantBossVictory(c.kind, ItemRegistry.FIRE_SWORD, ItemRegistry.FLAME_ARMOR)
             CreatureKind.BOSS_FROST_KING -> grantBossVictory(c.kind, ItemRegistry.ICE_BLADE, ItemRegistry.FROZEN_CROWN)
@@ -1161,19 +1736,227 @@ class GameSimulation(
         drops.add(DroppedItemEntity(nextEntityId++, item, count, c.x, c.y + 0.4f, c.z))
     }
 
-    private fun stepCreatures(dt: Float) {
-        spawnTimer += dt
-        if (spawnTimer >= 4.0f && creatures.size < 14) {
-            spawnTimer = 0f
-            trySpawnNearbyCreature()
+    private fun isProtectedArenaBlock(bx: Int, by: Int, bz: Int): Boolean {
+        return abs(bx) >= ZOMBIE_ARENA_RADIUS || abs(bz) >= ZOMBIE_ARENA_RADIUS || by < ZOMBIE_ARENA_FLOOR_Y
+    }
+
+    private fun buildZombieArena() {
+        val r = ZOMBIE_ARENA_RADIUS
+        val floorY = ZOMBIE_ARENA_FLOOR_Y
+        val hasBorderWall = worldManager.getBlock(r, floorY, 0) == BlockType.OBSIDIAN &&
+            worldManager.getBlock(-r, floorY, 0) == BlockType.OBSIDIAN
+        if (hasBorderWall) return
+
+        val hasCustomInterior = (-1..1).any { cx ->
+            (-1..1).any { cz ->
+                worldManager.chunks[com.example.world.ChunkCoord(cx, cz)]?.isModified == true
+            }
+        }
+        if (hasCustomInterior) {
+            for (x in -r..r) {
+                for (z in -r..r) {
+                    if (abs(x) != r && abs(z) != r) continue
+                    val surf = max(floorY, worldManager.getSurfaceY(x, z))
+                    worldManager.setBlock(x, surf - 2, z, BlockType.BEDROCK, markModified = false)
+                    worldManager.setBlock(x, surf - 1, z, BlockType.OBSIDIAN, markModified = false)
+                    for (wy in surf..(surf + 3)) {
+                        val wallBlk = if (wy == surf) BlockType.OBSIDIAN else BlockType.DARK_BRICK
+                        worldManager.setBlock(x, wy, z, wallBlk, markModified = false)
+                    }
+                    if ((abs(x) == r && abs(z) == r) || (abs(x) % 8 == 0 && abs(z) == r) || (abs(z) % 8 == 0 && abs(x) == r)) {
+                        worldManager.setBlock(x, surf + 4, z, BlockType.TORCH_BLOCK, markModified = false)
+                    }
+                }
+            }
+            return
         }
 
-        val isSurvival = _hudState.value.gameMode == GameMode.SURVIVAL
+        for (x in -r..r) {
+            for (z in -r..r) {
+                val isBorder = abs(x) == r || abs(z) == r
+                val isCorner = abs(x) == r && abs(z) == r
+                val isCenterRing = abs(x) <= 2 && abs(z) <= 2
+                val floorBlock = when {
+                    isBorder -> BlockType.OBSIDIAN
+                    isCenterRing -> BlockType.MOSSY_BRICK
+                    ((x + z) and 1) == 0 -> BlockType.DARK_BRICK
+                    else -> BlockType.ANCIENT_BRICK
+                }
+                worldManager.setBlock(x, floorY - 1, z, floorBlock, markModified = false)
+                worldManager.setBlock(x, floorY - 2, z, BlockType.BEDROCK, markModified = false)
+                for (y in floorY..(floorY + 10)) {
+                    worldManager.setBlock(x, y, z, BlockType.AIR, markModified = false)
+                }
+                if (isBorder) {
+                    for (wy in floorY..(floorY + 3)) {
+                        val wallBlk = if (wy == floorY) BlockType.OBSIDIAN else BlockType.DARK_BRICK
+                        worldManager.setBlock(x, wy, z, wallBlk, markModified = false)
+                    }
+                    if (isCorner || (abs(x) % 8 == 0 && abs(z) == r) || (abs(z) % 8 == 0 && abs(x) == r)) {
+                        worldManager.setBlock(x, floorY + 4, z, BlockType.TORCH_BLOCK, markModified = false)
+                    }
+                }
+            }
+        }
+        // 4 tactical cover pillars inside the arena
+        val pillarCoords = listOf(-7 to -7, 7 to -7, -7 to 7, 7 to 7)
+        for ((pxC, pzC) in pillarCoords) {
+            worldManager.setBlock(pxC, floorY, pzC, BlockType.OBSIDIAN, markModified = false)
+            worldManager.setBlock(pxC, floorY + 1, pzC, BlockType.ANCIENT_BRICK, markModified = false)
+            worldManager.setBlock(pxC, floorY + 2, pzC, BlockType.TORCH_BLOCK, markModified = false)
+        }
+    }
+
+    private fun startNextZombieWave() {
+        zombieWave++
+        pendingZombieQueue.clear()
+        when {
+            zombieWave == 1 -> {
+                repeat(4) { pendingZombieQueue.addLast(CreatureKind.ZOMBIE) }
+                pendingZombieQueue.addLast(CreatureKind.ZOMBIE_RUNNER)
+            }
+            zombieWave % 4 == 0 -> {
+                pendingZombieQueue.addLast(CreatureKind.BOSS_PLAGUE_TYRANT)
+                repeat(3 + zombieWave / 2) { pendingZombieQueue.addLast(CreatureKind.ZOMBIE) }
+                repeat(2) { pendingZombieQueue.addLast(CreatureKind.ZOMBIE_RUNNER) }
+                pendingZombieQueue.addLast(CreatureKind.ZOMBIE_BRUTE)
+            }
+            zombieWave % 2 == 0 -> {
+                pendingZombieQueue.addLast(CreatureKind.BOSS_ZOMBIE_BUTCHER)
+                repeat(2 + zombieWave / 2) { pendingZombieQueue.addLast(CreatureKind.ZOMBIE) }
+                repeat(2) { pendingZombieQueue.addLast(CreatureKind.ZOMBIE_RUNNER) }
+            }
+            else -> {
+                repeat(3 + zombieWave) { pendingZombieQueue.addLast(CreatureKind.ZOMBIE) }
+                repeat(1 + zombieWave / 2) { pendingZombieQueue.addLast(CreatureKind.ZOMBIE_RUNNER) }
+                repeat(max(1, zombieWave / 2)) { pendingZombieQueue.addLast(CreatureKind.ZOMBIE_BRUTE) }
+            }
+        }
+        zombiesPendingInWave = pendingZombieQueue.size
+        spawnTimer = 1.0f
+        val hasBoss = pendingZombieQueue.any { it.disposition == CreatureDisposition.BOSS }
+        if (hasBoss) {
+            val bossName = pendingZombieQueue.first { it.disposition == CreatureDisposition.BOSS }.displayName
+            soundEngine.playBossRoar()
+            showBanner("BOSS WAVE $zombieWave: $bossName Enters the Arena!")
+        } else {
+            showBanner("WAVE $zombieWave: Defeat ${pendingZombieQueue.size} Zombies!")
+        }
+    }
+
+    private fun spawnArenaZombie(kind: CreatureKind) {
+        val ring = ZOMBIE_ARENA_RADIUS - 3.2f
+        var sx = 0f
+        var sz = 0f
+        repeat(8) {
+            val ang = Random.nextFloat() * 2f * PI.toFloat()
+            val candX = (cos(ang) * ring).coerceIn(-arenaBound + 1f, arenaBound - 1f)
+            val candZ = (sin(ang) * ring).coerceIn(-arenaBound + 1f, arenaBound - 1f)
+            val dx = candX - px
+            val dz = candZ - pz
+            if (dx * dx + dz * dz >= 30f || it == 7) {
+                sx = candX
+                sz = candZ
+                return@repeat
+            }
+        }
+        val bonusScale = 1f + ((zombieWave - 1).coerceAtLeast(0) * 0.06f)
+        val spawnSurfaceY = max(
+            ZOMBIE_ARENA_FLOOR_Y.toFloat(),
+            worldManager.getSurfaceY(floor(sx).toInt(), floor(sz).toInt()).toFloat()
+        )
+        creatures.add(
+            CreatureEntity(
+                id = nextEntityId++,
+                kind = kind,
+                x = sx,
+                y = spawnSurfaceY,
+                z = sz,
+                hp = kind.maxHp * bonusScale
+            )
+        )
+    }
+
+    private fun stepZombieArenaWaves(dt: Float) {
+        val activeHostiles = creatures.count { it.kind.disposition != CreatureDisposition.PASSIVE }
+        if (pendingZombieQueue.isNotEmpty()) {
+            spawnTimer += dt
+            if (spawnTimer >= 1.1f && activeHostiles < 7) {
+                spawnTimer = 0f
+                val nextKind = pendingZombieQueue.removeFirst()
+                zombiesPendingInWave = pendingZombieQueue.size
+                spawnArenaZombie(nextKind)
+            }
+        } else if (activeHostiles == 0) {
+            if (waveCooldownTimer <= 0f) {
+                waveCooldownTimer = 2.6f
+                val hud = _hudState.value
+                _hudState.value = hud.copy(
+                    health = (hud.health + 3f).coerceAtMost(hud.maxHealth),
+                    hunger = (hud.hunger + 4f).coerceAtMost(hud.maxHunger)
+                )
+                addItemToInventory(ItemRegistry.COOKED_STEAK, 2)
+                if (zombieWave % 2 == 0) {
+                    addItemToInventory(ItemRegistry.GOLDEN_APPLE, 1)
+                }
+                soundEngine.playSuccess()
+                showBanner("WAVE $zombieWave CLEARED! +3 HP & Rations — Next Wave Incoming!")
+            } else {
+                waveCooldownTimer -= dt
+                if (waveCooldownTimer <= 0f) {
+                    waveCooldownTimer = 0f
+                    startNextZombieWave()
+                }
+            }
+        }
+    }
+
+    private fun stepCreatures(dt: Float) {
+        val mode = _hudState.value.gameMode
+        if (mode == GameMode.ZOMBIES) {
+            stepZombieArenaWaves(dt)
+        } else {
+            spawnTimer += dt
+            if (spawnTimer >= 4.0f && creatures.size < 14) {
+                spawnTimer = 0f
+                trySpawnNearbyCreature()
+            }
+        }
+
+        val isCombatMode = mode == GameMode.SURVIVAL || mode == GameMode.ZOMBIES
+        val aggroRange = if (mode == GameMode.ZOMBIES) 42f else 18f
+        val equippedArmorId = _hudState.value.equippedArmor?.id
+        var frostPulse = false
+        if (equippedArmorId == ItemRegistry.FROZEN_CROWN.id) {
+            frostAuraTimer += dt
+            if (frostAuraTimer >= 2.0f) {
+                frostAuraTimer = 0f
+                frostPulse = true
+            }
+        } else {
+            frostAuraTimer = 0f
+        }
+
         val iter = creatures.iterator()
         while (iter.hasNext()) {
             val c = iter.next()
             c.animPhase += dt * 4.5f
             if (c.hitFlash > 0f) c.hitFlash = (c.hitFlash - dt).coerceAtLeast(0f)
+            if (c.chillTimer > 0f) c.chillTimer = (c.chillTimer - dt).coerceAtLeast(0f)
+            if (c.burnTimer > 0f) {
+                c.burnTimer = (c.burnTimer - dt).coerceAtLeast(0f)
+                c.burnTickAccum += dt
+                if (c.burnTickAccum >= 0.8f) {
+                    c.burnTickAccum = 0f
+                    c.hp -= 2.5f
+                    c.hitFlash = 0.15f
+                    if (c.hp <= 0f) {
+                        creatures.remove(c)
+                        handleCreatureDefeated(c)
+                        continue
+                    }
+                }
+            }
             if (c.attackCooldown > 0f) c.attackCooldown = (c.attackCooldown - dt).coerceAtLeast(0f)
             if (c.specialCooldown > 0f) c.specialCooldown = (c.specialCooldown - dt).coerceAtLeast(0f)
 
@@ -1181,8 +1964,20 @@ class GameSimulation(
             val dz = pz - c.z
             val dist = sqrt(dx * dx + dz * dz)
 
+            // Frozen Crown Frost Nova Aura
+            if (frostPulse && c.kind.disposition != CreatureDisposition.PASSIVE && dist <= 5.5f) {
+                c.chillTimer = max(c.chillTimer, 2.5f)
+                c.hp -= 1.5f
+                c.hitFlash = 0.15f
+                if (c.hp <= 0f) {
+                    creatures.remove(c)
+                    handleCreatureDefeated(c)
+                    continue
+                }
+            }
+
             // Despawn distant non-bosses
-            if (dist > 48f && c.kind.disposition != CreatureDisposition.BOSS) {
+            if (mode != GameMode.ZOMBIES && dist > 48f && c.kind.disposition != CreatureDisposition.BOSS) {
                 creatures.remove(c)
                 continue
             }
@@ -1201,7 +1996,7 @@ class GameSimulation(
                     soundEngine.playBossRoar()
                     showBanner("${c.kind.displayName} entered Phase $newPhase!")
                 }
-                if (isSurvival && dist < 12f && c.specialCooldown <= 0f) {
+                if (isCombatMode && dist < 12f && c.specialCooldown <= 0f) {
                     c.specialCooldown = if (c.bossPhase == 3) 4.0f else 6.5f
                     if (dist < 6.5f) {
                         applyPlayerDamage(c.kind.attackDamage * 0.7f, "${c.kind.displayName} Special Attack")
@@ -1210,8 +2005,9 @@ class GameSimulation(
                 }
             }
 
-            if (c.kind.disposition != CreatureDisposition.PASSIVE && dist < 18f && isSurvival) {
-                val speed = c.kind.moveSpeed * (if (c.isEnraged) 1.3f else 1.0f)
+            if (c.kind.disposition != CreatureDisposition.PASSIVE && dist < aggroRange && isCombatMode) {
+                val chillMult = if (c.chillTimer > 0f) 0.50f else 1.0f
+                val speed = c.kind.moveSpeed * (if (c.isEnraged) 1.3f else 1.0f) * chillMult
                 c.yaw = -Math.toDegrees(atan2(dx.toDouble(), dz.toDouble())).toFloat()
                 if (dist > 1.7f) {
                     c.vx = (dx / dist) * speed
@@ -1249,6 +2045,10 @@ class GameSimulation(
                 }
             } else {
                 c.x = nx; c.z = nz
+            }
+            if (mode == GameMode.ZOMBIES) {
+                c.x = c.x.coerceIn(-arenaBound + 0.3f, arenaBound - 0.3f)
+                c.z = c.z.coerceIn(-arenaBound + 0.3f, arenaBound - 0.3f)
             }
             c.y += c.vy * dt
             val floorBelow = worldManager.getBlock(floor(c.x).toInt(), floor(c.y - 0.05f).toInt(), floor(c.z).toInt())
@@ -1316,7 +2116,18 @@ class GameSimulation(
     private fun applyPlayerDamage(rawDmg: Float, source: String) {
         val hud = _hudState.value
         if (hud.gameMode == GameMode.CREATIVE || hud.isDead) return
-        val mitigated = (rawDmg * (1f - hud.armorDefense)).coerceAtLeast(0.5f)
+        val armorId = hud.equippedArmor?.id
+        var extraMitigation = 1f
+        if (armorId == ItemRegistry.OCEAN_ARMOR.id && (source.contains("Kraken") || source.contains("Drowned"))) {
+            extraMitigation *= 0.65f
+        }
+        if (vitalityBuffTimer > 0f) {
+            extraMitigation *= 0.80f
+        }
+        if (heroLoadout.power == HeroPower.THORN_GUARD) {
+            extraMitigation *= 0.88f
+        }
+        val mitigated = (rawDmg * (1f - hud.armorDefense) * extraMitigation).coerceAtLeast(0.5f)
         val newHp = (hud.health - mitigated).coerceAtLeast(0f)
         hurtRecoil = 1.0f
         soundEngine.playHurt()
@@ -1326,6 +2137,35 @@ class GameSimulation(
             statusBanner = if (newHp <= 0f) "Defeated by $source" else null
         )
         if (newHp <= 0f) bannerTimer = 3f
+
+        // Armor & Aether Bulwark reactive perks
+        if (armorId == ItemRegistry.GUARDIAN_ARMOR.id ||
+            armorId == ItemRegistry.FLAME_ARMOR.id ||
+            heroLoadout.power == HeroPower.THORN_GUARD
+        ) {
+            val attacker = creatures
+                .filter { it.kind.disposition != CreatureDisposition.PASSIVE }
+                .minByOrNull { c ->
+                    val dx = c.x - px
+                    val dz = c.z - pz
+                    dx * dx + dz * dz
+                }
+            if (attacker != null) {
+                val dx = attacker.x - px
+                val dz = attacker.z - pz
+                if (dx * dx + dz * dz <= 18f) {
+                    var reflectRatio = 0f
+                    if (armorId == ItemRegistry.GUARDIAN_ARMOR.id) reflectRatio += 0.25f
+                    if (heroLoadout.power == HeroPower.THORN_GUARD) reflectRatio += 0.20f
+                    if (reflectRatio > 0f) {
+                        damageCreature(attacker, customDamage = rawDmg * reflectRatio, customItemId = armorId ?: "thorn_guard")
+                    }
+                    if (armorId == ItemRegistry.FLAME_ARMOR.id) {
+                        attacker.burnTimer = max(attacker.burnTimer, 3.0f)
+                    }
+                }
+            }
+        }
     }
 
     fun addItemToInventory(item: GameItem, count: Int): Boolean {
@@ -1476,6 +2316,14 @@ class GameSimulation(
         val activeBoss = creatures.firstOrNull { it.kind.disposition == CreatureDisposition.BOSS }
         val biome = worldManager.getBiomeAt(floor(px).toInt(), floor(pz).toInt())
         val dungeon = findNearestDungeon(px, pz)
+        val bossTitle = activeBoss?.let { boss ->
+            boss.kind.dungeonType?.bossTitle ?: when (boss.kind) {
+                CreatureKind.BOSS_ZOMBIE_BUTCHER -> "Arena Wave Boss"
+                CreatureKind.BOSS_PLAGUE_TYRANT -> "Apex Plague Boss"
+                else -> "World Boss"
+            }
+        }
+        val aliveZombies = creatures.count { it.kind.disposition != CreatureDisposition.PASSIVE }
         _hudState.value = cur.copy(
             playerX = px,
             playerY = py,
@@ -1492,11 +2340,19 @@ class GameSimulation(
             targetBlockName = targetHit?.blockType?.displayName,
             miningProgress = miningDamage.coerceIn(0f, 1f),
             activeBossName = activeBoss?.kind?.displayName,
-            activeBossTitle = activeBoss?.kind?.dungeonType?.bossTitle,
+            activeBossTitle = bossTitle,
             activeBossHp = activeBoss?.hp ?: 0f,
             activeBossMaxHp = activeBoss?.kind?.maxHp ?: 100f,
             activeBossPhase = activeBoss?.bossPhase ?: 1,
             furnaceFuelCount = CraftingSystem.countItem(cur.inventory, ItemRegistry.COAL.id),
+            hasNearbyWorkbench = cur.gameMode == GameMode.CREATIVE || workbenchOpenedDirectly || nearbyWorkbenchCached,
+            vitalityBuffSec = vitalityBuffTimer,
+            heroLoadout = heroLoadout,
+            skillCooldownSec = skillCooldownTimer,
+            skillCooldownMaxSec = heroLoadout.skill.cooldownSec,
+            zombieWave = zombieWave,
+            zombieKills = zombieKills,
+            zombiesRemainingInWave = if (cur.gameMode == GameMode.ZOMBIES) zombiesPendingInWave + aliveZombies else 0,
             minimap = cachedMinimap
         )
     }
@@ -1504,7 +2360,7 @@ class GameSimulation(
     fun buildRenderSnapshot(settings: GameSettings): VoxelGLRenderer.RenderSnapshot {
         val held = getHeldItem()
         val armor = _hudState.value.equippedArmor
-        val armorHex = armor?.tintHex ?: 0xFF475569L
+        val armorHex = armor?.tintHex ?: heroLoadout.skin.plateColorHex
         val armorAccent = when (armor?.id) {
             "guardian_armor" -> 0xFFFDE047L
             "jungle_armor" -> 0xFF86EFACL
@@ -1514,8 +2370,9 @@ class GameSimulation(
             "dark_armor" -> 0xFFC084FCL
             "void_armor" -> 0xFFF472B6L
             "diamond_armor" -> 0xFFBAE6FDL
-            else -> 0xFF38BDF8L
+            else -> heroLoadout.visor.glowColorHex
         }
+        val armorTrim = heroLoadout.skin.trimColorHex
         val heldIsTool = held == null ||
             held.category == ItemCategory.PICKAXE ||
             held.category == ItemCategory.SWORD ||
@@ -1543,8 +2400,14 @@ class GameSimulation(
             heldItemColorHex = held?.tintHex ?: 0xFF22D3EEL,
             heldIsWeaponOrTool = heldIsTool,
             heldItemCategory = held?.category ?: ItemCategory.SWORD,
+            heldItemId = held?.id,
+            heldBlock = held?.placeBlock,
             armorColorHex = armorHex,
             armorAccentHex = armorAccent,
+            armorTrimHex = armorTrim,
+            equippedArmorId = armor?.id,
+            capeStyleId = heroLoadout.capeStyleId,
+            heldLightBoost = if (held?.id == ItemRegistry.TORCH.id) 0.42f else 0f,
             heroAnim = HeroAnimState(
                 stance = stance,
                 isSprinting = isSprinting && stance == PlayerStance.STANDING,
@@ -1569,6 +2432,7 @@ class GameSimulation(
             ),
             targetHit = targetHit,
             creatures = creatures.toList(),
+            projectiles = projectiles.toList(),
             drops = drops.toList(),
             remotePlayers = remotePlayersProvider(),
             fogDistance = settings.renderDistance * 16f

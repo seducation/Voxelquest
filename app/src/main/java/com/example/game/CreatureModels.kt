@@ -25,11 +25,17 @@ enum class CreatureKind(
 
     // Hostile Monsters
     ZOMBIE("Crypt Walker", CreatureDisposition.HOSTILE, 22f, 2.2f, 3.0f, 0xFF2E7D32, 0xFF1E3A8A, 1.0f),
+    ZOMBIE_RUNNER("Feral Sprinter", CreatureDisposition.HOSTILE, 20f, 3.7f, 3.4f, 0xFF4ADE80, 0xFF14532D, 0.94f),
+    ZOMBIE_BRUTE("Plague Brute", CreatureDisposition.HOSTILE, 46f, 1.95f, 5.8f, 0xFF166534, 0xFF7C2D12, 1.32f),
     SKELETON("Bone Archer", CreatureDisposition.HOSTILE, 18f, 2.5f, 3.5f, 0xFFE2E8F0, 0xFF475569, 1.0f),
     SPIDER("Shadow Arachnid", CreatureDisposition.HOSTILE, 16f, 3.4f, 2.8f, 0xFF1E1B2E, 0xFFEF4444, 0.85f),
     MAGMA_IMP("Magma Imp", CreatureDisposition.HOSTILE, 26f, 2.9f, 4.5f, 0xFFEA580C, 0xFFFACC15, 0.9f),
     FROST_WRAITH("Frost Wraith", CreatureDisposition.HOSTILE, 24f, 2.8f, 4.0f, 0xFF38BDF8, 0xFFE0F2FE, 1.0f),
     DROWNED_WARRIOR("Drowned Raider", CreatureDisposition.HOSTILE, 28f, 2.6f, 4.8f, 0xFF0F766E, 0xFF5EEAD4, 1.05f),
+
+    // Arena Zombie Bosses
+    BOSS_ZOMBIE_BUTCHER("Zombie Butcher", CreatureDisposition.BOSS, 165f, 2.6f, 7.5f, 0xFF3F6212, 0xFFEF4444, 2.15f),
+    BOSS_PLAGUE_TYRANT("Plague Overlord", CreatureDisposition.BOSS, 280f, 2.9f, 10.5f, 0xFF14532D, 0xFFC084FC, 2.45f),
 
     // 7 Unique Dungeon Bosses
     BOSS_ANCIENT_GUARDIAN("Ancient Guardian", CreatureDisposition.BOSS, 140f, 2.3f, 7f, 0xFF9CA3AF, 0xFFFBBF24, 2.2f, DungeonType.ANCIENT_TEMPLE),
@@ -57,8 +63,30 @@ data class CreatureEntity(
     var attackCooldown: Float = 0f,
     var specialCooldown: Float = 4f,
     var hitFlash: Float = 0f,
+    var chillTimer: Float = 0f,
+    var burnTimer: Float = 0f,
+    var burnTickAccum: Float = 0f,
     var bossPhase: Int = 1,
     var isEnraged: Boolean = false
+)
+
+data class ProjectileEntity(
+    val id: Int,
+    val itemId: String,
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    var vx: Float,
+    var vy: Float,
+    var vz: Float,
+    val damage: Float,
+    val colorHex: Long,
+    val gravity: Float = 6.5f,
+    val splashRadius: Float = 0f,
+    val appliesChill: Boolean = false,
+    val appliesBurn: Boolean = false,
+    var age: Float = 0f,
+    val maxAge: Float = 3.0f
 )
 
 data class DroppedItemEntity(

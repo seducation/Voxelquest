@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import com.example.game.GameItem
+import com.example.game.HeroLoadoutConfig
 import com.example.game.ItemCategory
 import com.example.world.BlockType
 import kotlin.math.PI
@@ -422,6 +423,7 @@ private data class ProjectedFace(
 fun VoxelHeroGearPreview(
     equippedArmor: GameItem?,
     heldItem: GameItem?,
+    heroLoadout: HeroLoadoutConfig? = null,
     modifier: Modifier = Modifier
 ) {
     var yawDeg by remember { mutableFloatStateOf(24f) }
@@ -439,7 +441,9 @@ fun VoxelHeroGearPreview(
         }
     }
 
-    val armorColor = equippedArmor?.let { Color(it.tintHex) } ?: Color(0xFF475569)
+    val armorColor = equippedArmor?.let { Color(it.tintHex) }
+        ?: heroLoadout?.skin?.plateColorHex?.let { Color(it) }
+        ?: Color(0xFF475569)
     val accentColor = when (equippedArmor?.id) {
         "guardian_armor" -> Color(0xFFFDE047)
         "jungle_armor" -> Color(0xFF86EFAC)
@@ -449,11 +453,12 @@ fun VoxelHeroGearPreview(
         "dark_armor" -> Color(0xFFC084FC)
         "void_armor" -> Color(0xFFF472B6)
         "diamond_armor" -> Color(0xFFBAE6FD)
-        else -> Color(0xFF38BDF8)
+        else -> heroLoadout?.visor?.glowColorHex?.let { Color(it) } ?: Color(0xFF38BDF8)
     }
     val darkSteel = armorColor.shade(0.68f)
     val bootColor = Color(0xFF1E293B)
-    val trimGold = Color(0xFFF59E0B)
+    val trimGold = heroLoadout?.skin?.trimColorHex?.let { Color(it) } ?: Color(0xFFF59E0B)
+    val capeStyle = heroLoadout?.capeStyleId ?: "knight"
     val isCrown = equippedArmor?.id == "frozen_crown"
     val weaponColor = heldItem?.let { Color(it.tintHex) } ?: Color(0xFF22D3EE)
 
@@ -495,9 +500,7 @@ fun VoxelHeroGearPreview(
             PreviewBox(0f, 0.96f + breath, 0f, 0.56f, 0.70f, 0.32f, armorColor),
             PreviewBox(0f, 0.68f + breath, 0f, 0.59f, 0.10f, 0.34f, trimGold),
             PreviewBox(0f, 1.00f + breath, 0.15f, 0.24f, 0.24f, 0.06f, accentColor),
-            // Cape
-            PreviewBox(0f, 0.92f + breath, -0.21f, 0.44f, 0.72f, 0.05f, darkSteel),
-            // Pauldrons
+            // Pauldrons + Rare Armor Wing Fins
             PreviewBox(-0.37f, 1.24f + breath, 0f, 0.24f, 0.18f, 0.32f, darkSteel),
             PreviewBox(0.37f, 1.24f + breath, 0f, 0.24f, 0.18f, 0.32f, darkSteel),
             // Arms
@@ -508,6 +511,33 @@ fun VoxelHeroGearPreview(
             PreviewBox(0f, 1.55f + breath, 0.22f, 0.34f, 0.11f, 0.05f, accentColor)
         )
 
+        when (capeStyle) {
+            "none" -> {}
+            "winged" -> {
+                boxes += PreviewBox(-0.34f, 1.02f + breath, -0.24f, 0.52f, 0.68f, 0.05f, darkSteel)
+                boxes += PreviewBox(0.34f, 1.02f + breath, -0.24f, 0.52f, 0.68f, 0.05f, darkSteel)
+                boxes += PreviewBox(-0.42f, 1.12f + breath, -0.27f, 0.38f, 0.16f, 0.05f, accentColor)
+                boxes += PreviewBox(0.42f, 1.12f + breath, -0.27f, 0.38f, 0.16f, 0.05f, accentColor)
+            }
+            "royal" -> {
+                boxes += PreviewBox(0f, 0.92f + breath, -0.22f, 0.52f, 0.78f, 0.05f, armorColor)
+                boxes += PreviewBox(0f, 0.58f + breath, -0.24f, 0.48f, 0.12f, 0.06f, trimGold)
+            }
+            "shadow" -> {
+                boxes += PreviewBox(0f, 0.94f + breath, -0.22f, 0.34f, 0.70f, 0.045f, Color(0xFF1E1B2E))
+                boxes += PreviewBox(0f, 0.64f + breath, -0.24f, 0.22f, 0.14f, 0.05f, accentColor)
+            }
+            else -> {
+                boxes += PreviewBox(0f, 0.92f + breath, -0.21f, 0.44f, 0.72f, 0.05f, darkSteel)
+                boxes += PreviewBox(0f, 0.60f + breath, -0.23f, 0.40f, 0.11f, 0.05f, accentColor)
+            }
+        }
+
+        if (equippedArmor?.id in listOf("guardian_armor", "flame_armor", "void_armor")) {
+            boxes += PreviewBox(-0.46f, 1.35f + breath, 0f, 0.09f, 0.18f, 0.22f, accentColor)
+            boxes += PreviewBox(0.46f, 1.35f + breath, 0f, 0.09f, 0.18f, 0.22f, accentColor)
+        }
+
         if (isCrown) {
             boxes += PreviewBox(-0.14f, 1.84f + breath, 0f, 0.09f, 0.18f, 0.09f, accentColor)
             boxes += PreviewBox(0f, 1.88f + breath, 0f, 0.11f, 0.24f, 0.11f, Color.White)
@@ -517,18 +547,103 @@ fun VoxelHeroGearPreview(
             boxes += PreviewBox(0f, 1.83f + breath, -0.02f, 0.10f, 0.13f, 0.34f, accentColor)
         }
 
-        // Held item in right hand
+        // Held item in right hand — distinct 3D geometry for every item category & block type
         when (heldItem?.category) {
             ItemCategory.PICKAXE -> {
                 boxes += PreviewBox(0.39f, 0.88f + breath, 0.36f, 0.07f, 0.62f, 0.07f, Color(0xFF8A5A36), rotX = 48f)
                 boxes += PreviewBox(0.39f, 1.12f + breath, 0.56f, 0.46f, 0.10f, 0.10f, weaponColor, rotX = 48f)
             }
-            ItemCategory.BLOCK, ItemCategory.FOOD, ItemCategory.MATERIAL, ItemCategory.ARMOR, ItemCategory.KEY -> {
-                boxes += PreviewBox(0.40f, 0.80f + breath, 0.28f, 0.28f, 0.28f, 0.28f, weaponColor)
+            ItemCategory.RANGED -> {
+                if (heldItem.id == "nature_bow") {
+                    boxes += PreviewBox(0.39f, 0.90f + breath, 0.36f, 0.07f, 0.56f, 0.07f, weaponColor, rotX = 12f)
+                    boxes += PreviewBox(0.39f, 0.90f + breath, 0.25f, 0.02f, 0.58f, 0.02f, Color(0xFFE2E8F0), rotX = 12f)
+                    boxes += PreviewBox(0.39f, 0.90f + breath, 0.44f, 0.05f, 0.05f, 0.42f, Color(0xFFFDE047))
+                } else {
+                    boxes += PreviewBox(0.39f, 0.92f + breath, 0.34f, 0.07f, 0.78f, 0.07f, Color(0xFF312E81), rotX = 32f)
+                    boxes += PreviewBox(0.39f, 1.24f + breath, 0.52f, 0.20f, 0.20f, 0.20f, weaponColor, rotX = 32f)
+                }
+            }
+            ItemCategory.ARMOR -> {
+                if (heldItem.id == "frozen_crown") {
+                    boxes += PreviewBox(0.40f, 0.78f + breath, 0.28f, 0.28f, 0.09f, 0.28f, weaponColor)
+                    boxes += PreviewBox(0.31f, 0.88f + breath, 0.36f, 0.07f, 0.14f, 0.07f, Color.White)
+                    boxes += PreviewBox(0.40f, 0.91f + breath, 0.36f, 0.08f, 0.18f, 0.08f, Color.White)
+                    boxes += PreviewBox(0.49f, 0.88f + breath, 0.36f, 0.07f, 0.14f, 0.07f, Color.White)
+                } else {
+                    boxes += PreviewBox(0.40f, 0.82f + breath, 0.28f, 0.28f, 0.34f, 0.18f, weaponColor)
+                    boxes += PreviewBox(0.40f, 0.84f + breath, 0.38f, 0.12f, 0.12f, 0.05f, Color.White)
+                }
+            }
+            ItemCategory.FOOD -> {
+                if (heldItem.id.contains("apple")) {
+                    boxes += PreviewBox(0.40f, 0.78f + breath, 0.28f, 0.24f, 0.22f, 0.24f, weaponColor)
+                    boxes += PreviewBox(0.40f, 0.92f + breath, 0.28f, 0.05f, 0.09f, 0.05f, Color(0xFF78350F))
+                    boxes += PreviewBox(0.46f, 0.92f + breath, 0.28f, 0.10f, 0.04f, 0.07f, Color(0xFF4ADE80))
+                } else {
+                    boxes += PreviewBox(0.40f, 0.78f + breath, 0.28f, 0.30f, 0.12f, 0.22f, weaponColor)
+                    boxes += PreviewBox(0.46f, 0.82f + breath, 0.30f, 0.09f, 0.05f, 0.09f, Color(0xFFF8FAFC))
+                }
+            }
+            ItemCategory.KEY -> {
+                boxes += PreviewBox(0.40f, 0.72f + breath, 0.28f, 0.18f, 0.18f, 0.06f, weaponColor)
+                boxes += PreviewBox(0.40f, 0.96f + breath, 0.34f, 0.06f, 0.36f, 0.06f, weaponColor, rotX = 24f)
+                boxes += PreviewBox(0.48f, 1.08f + breath, 0.38f, 0.12f, 0.06f, 0.06f, weaponColor, rotX = 24f)
+            }
+            ItemCategory.MATERIAL -> {
+                when (heldItem.id) {
+                    "stick", "bone" -> {
+                        val matCol = if (heldItem.id == "bone") Color(0xFFF8FAFC) else weaponColor
+                        boxes += PreviewBox(0.40f, 0.88f + breath, 0.32f, 0.07f, 0.50f, 0.07f, matCol, rotX = 35f)
+                    }
+                    "iron_ingot", "gold_ingot" -> {
+                        boxes += PreviewBox(0.40f, 0.76f + breath, 0.28f, 0.28f, 0.10f, 0.16f, weaponColor)
+                        boxes += PreviewBox(0.40f, 0.82f + breath, 0.28f, 0.20f, 0.06f, 0.12f, Color.White)
+                    }
+                    "diamond", "aether_crystal" -> {
+                        boxes += PreviewBox(0.40f, 0.84f + breath, 0.28f, 0.18f, 0.32f, 0.18f, weaponColor, rotX = 16f)
+                    }
+                    else -> {
+                        boxes += PreviewBox(0.40f, 0.78f + breath, 0.28f, 0.22f, 0.20f, 0.22f, weaponColor)
+                    }
+                }
+            }
+            ItemCategory.BLOCK -> {
+                when (heldItem.placeBlock) {
+                    BlockType.TORCH_BLOCK -> {
+                        boxes += PreviewBox(0.40f, 0.82f + breath, 0.30f, 0.08f, 0.38f, 0.08f, Color(0xFF8A5A36), rotX = 22f)
+                        boxes += PreviewBox(0.40f, 1.04f + breath, 0.36f, 0.13f, 0.14f, 0.13f, Color(0xFFFDE047), rotX = 22f)
+                    }
+                    BlockType.LADDER -> {
+                        boxes += PreviewBox(0.32f, 0.84f + breath, 0.28f, 0.05f, 0.44f, 0.05f, Color(0xFF7C4E26))
+                        boxes += PreviewBox(0.48f, 0.84f + breath, 0.28f, 0.05f, 0.44f, 0.05f, Color(0xFF7C4E26))
+                        boxes += PreviewBox(0.40f, 0.84f + breath, 0.28f, 0.22f, 0.05f, 0.05f, weaponColor)
+                    }
+                    BlockType.CRAFTING_TABLE -> {
+                        boxes += PreviewBox(0.40f, 0.78f + breath, 0.28f, 0.28f, 0.24f, 0.28f, weaponColor)
+                        boxes += PreviewBox(0.40f, 0.91f + breath, 0.28f, 0.29f, 0.05f, 0.29f, Color(0xFF5C3A1E))
+                    }
+                    BlockType.FURNACE -> {
+                        boxes += PreviewBox(0.40f, 0.80f + breath, 0.28f, 0.28f, 0.28f, 0.28f, weaponColor)
+                        boxes += PreviewBox(0.40f, 0.75f + breath, 0.42f, 0.15f, 0.11f, 0.04f, Color(0xFFF97316))
+                    }
+                    BlockType.CHEST -> {
+                        boxes += PreviewBox(0.40f, 0.78f + breath, 0.28f, 0.28f, 0.24f, 0.24f, weaponColor)
+                        boxes += PreviewBox(0.40f, 0.81f + breath, 0.40f, 0.07f, 0.09f, 0.04f, Color(0xFFFACC15))
+                    }
+                    else -> {
+                        boxes += PreviewBox(0.40f, 0.80f + breath, 0.28f, 0.28f, 0.28f, 0.28f, weaponColor)
+                    }
+                }
             }
             else -> {
-                boxes += PreviewBox(0.39f, 0.74f + breath, 0.26f, 0.26f, 0.07f, 0.09f, trimGold, rotX = 42f)
-                boxes += PreviewBox(0.39f, 1.06f + breath, 0.46f, 0.11f, 0.78f, 0.05f, weaponColor, rotX = 42f)
+                if (heldItem?.id == "trident_deep") {
+                    boxes += PreviewBox(0.39f, 0.92f + breath, 0.36f, 0.06f, 0.78f, 0.06f, Color(0xFF0F766E), rotX = 40f)
+                    boxes += PreviewBox(0.39f, 1.24f + breath, 0.62f, 0.30f, 0.06f, 0.06f, Color(0xFFFACC15), rotX = 40f)
+                    boxes += PreviewBox(0.39f, 1.36f + breath, 0.72f, 0.06f, 0.26f, 0.06f, weaponColor, rotX = 40f)
+                } else {
+                    boxes += PreviewBox(0.39f, 0.74f + breath, 0.26f, 0.26f, 0.07f, 0.09f, trimGold, rotX = 42f)
+                    boxes += PreviewBox(0.39f, 1.06f + breath, 0.46f, 0.11f, 0.78f, 0.05f, weaponColor, rotX = 42f)
+                }
             }
         }
 

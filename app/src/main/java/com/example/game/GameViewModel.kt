@@ -21,6 +21,8 @@ import com.example.multiplayer.MultiplayerState
 import com.example.render.VoxelGLRenderer
 import com.example.world.BlockType
 import com.example.world.DungeonType
+import com.example.world.MapEditorSession
+import com.example.world.MapTemplate
 import com.example.world.WorldManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -98,18 +100,146 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createAndLaunchWorld(name: String, seedText: String, mode: GameMode) {
         viewModelScope.launch {
-            val seed = seedText.toLongOrNull() ?: seedText.hashCode().toLong().let {
-                if (seedText.isBlank()) System.currentTimeMillis() else it
-            }
+            val seed = parseSeed(seedText)
             val entity = worldRepo.createNewWorld(name, seed, mode)
             launchWorld(entity)
         }
     }
 
-    fun launchWorld(entity: WorldEntity) {
+    fun createAndLaunchPrebuiltMap(template: MapTemplate, mode: GameMode) {
+        viewModelScope.launch {
+            val worldId = worldRepo.newWorldId()
+            val entity = withContext(Dispatchers.IO) {
+                val mgr = WorldManager(
+                    worldId = worldId,
+                    seed = template.defaultSeed,
+                    chunkDir = worldRepo.getChunkDirectory(worldId),
+                    renderRadius = settings.value.renderDistance
+                )
+                val session = MapEditorSession(
+                    worldId = worldId,
+                    isExistingWorld = false,
+                    mapName = template.displayName,
+                    seed = template.defaultSeed,
+                    gameMode = mode,
+                    worldManager = mgr,
+                    initialTemplate = template
+                )
+                session.commitAndSave()
+                worldRepo.createNewWorldWithId(
+                    worldId = worldId,
+                    name = template.displayName,
+                    seed = template.defaultSeed,
+                    mode = mode,
+                    spawnX = session.spawnX + 0.5f,
+                    spawnY = session.getSafeSpawnY(),
+                    spawnZ = session.spawnZ + 0.5f
+                )
+            }
+            launchWorld(entity, overrideMode = mode)
+        }
+    }
+
+    fun openMapSession(
+        existingWorld: WorldEntity?,
+        defaultName: String,
+        defaultSeedText: String,
+        defaultMode: GameMode,
+        prebuiltTemplate: MapTemplate? = null
+    ): MapEditorSession {
+        return if (existingWorld != null) {
+            val mgr = WorldManager(
+                worldId = existingWorld.worldId,
+                seed = existingWorld.seed,
+                chunkDir = worldRepo.getChunkDirectory(existingWorld.worldId),
+                renderRadius = settings.value.renderDistance
+            )
+            MapEditorSession(
+                worldId = existingWorld.worldId,
+                isExistingWorld = true,
+                mapName = existingWorld.name,
+                seed = existingWorld.seed,
+                gameMode = runCatching { GameMode.valueOf(existingWorld.gameMode) }.getOrDefault(defaultMode),
+                worldManager = mgr,
+                spawnX = kotlin.math.floor(existingWorld.playerX).toInt().coerceIn(MapEditorSession.GRID_MIN + 1, MapEditorSession.GRID_MAX - 1),
+                spawnZ = kotlin.math.floor(existingWorld.playerZ).toInt().coerceIn(MapEditorSession.GRID_MIN + 1, MapEditorSession.GRID_MAX - 1),
+                initialTemplate = prebuiltTemplate ?: MapTemplate.NATURAL_SEED
+            ).also {
+                if (prebuiltTemplate != null) {
+                    it.applyTemplate(prebuiltTemplate)
+                }
+            }
+        } else {
+            val tpl = prebuiltTemplate ?: MapTemplate.CITADEL_BASTION
+            val newId = worldRepo.newWorldId()
+            val seed = if (prebuiltTemplate != null) tpl.defaultSeed else parseSeed(defaultSeedText)
+            val mgr = WorldManager(
+                worldId = newId,
+                seed = seed,
+                chunkDir = null,
+                renderRadius = settings.value.renderDistance
+            )
+            MapEditorSession(
+                worldId = newId,
+                isExistingWorld = false,
+                mapName = if (prebuiltTemplate != null) tpl.displayName else defaultName.ifBlank { tpl.displayName },
+                seed = seed,
+                gameMode = if (prebuiltTemplate != null) tpl.defaultMode else defaultMode,
+                worldManager = mgr,
+                initialTemplate = tpl
+            )
+        }
+    }
+
+    fun saveMapSession(
+        session: MapEditorSession,
+        existingWorld: WorldEntity?,
+        launchAfterSave: Boolean,
+        onSaved: (WorldEntity) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val savedEntity = withContext(Dispatchers.IO) {
+                val targetDir = worldRepo.getChunkDirectory(session.worldId)
+                val persistentMgr = WorldManager(
+                    worldId = session.worldId,
+                    seed = session.seed,
+                    chunkDir = targetDir,
+                    renderRadius = settings.value.renderDistance
+                )
+                session.worldManager.chunks.forEach { (coord, chunk) ->
+                    chunk.isModified = true
+                    persistentMgr.chunks[coord] = chunk
+                }
+                persistentMgr.saveAllModifiedChunks()
+                worldRepo.saveEditedWorld(
+                    existing = existingWorld,
+                    worldId = session.worldId,
+                    name = session.mapName,
+                    seed = session.seed,
+                    mode = session.gameMode,
+                    spawnX = session.spawnX + 0.5f,
+                    spawnY = session.getSafeSpawnY(),
+                    spawnZ = session.spawnZ + 0.5f
+                )
+            }
+            onSaved(savedEntity)
+            if (launchAfterSave) {
+                launchWorld(savedEntity, overrideMode = session.gameMode)
+            }
+        }
+    }
+
+    private fun parseSeed(seedText: String): Long {
+        return seedText.toLongOrNull() ?: seedText.hashCode().toLong().let {
+            if (seedText.isBlank()) System.currentTimeMillis() else it
+        }
+    }
+
+    fun launchWorld(entity: WorldEntity, overrideMode: GameMode? = null) {
         simLoopJob?.cancel()
         rendererRef?.clearMeshCache()
 
+        val chosenMode = overrideMode ?: runCatching { GameMode.valueOf(entity.gameMode) }.getOrDefault(GameMode.SURVIVAL)
         val worldMgr = WorldManager(
             worldId = entity.worldId,
             seed = entity.seed,
@@ -121,7 +251,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             worldName = entity.name,
             worldManager = worldMgr,
             soundEngine = soundEngine,
-            initialMode = runCatching { GameMode.valueOf(entity.gameMode) }.getOrDefault(GameMode.SURVIVAL),
+            initialMode = chosenMode,
             initialX = entity.playerX,
             initialY = entity.playerY,
             initialZ = entity.playerZ,
@@ -132,7 +262,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             initialTime = entity.timeOfDay,
             initialInventory = worldRepo.decodeSlots(entity.inventoryJson, 36),
             initialChest = worldRepo.decodeSlots(entity.chestJson, 18),
-            initialDefeatedBosses = entity.defeatedBossesCsv.split(",").filter { it.isNotBlank() }.toSet()
+            initialDefeatedBosses = entity.defeatedBossesCsv.split(",").filter { it.isNotBlank() }.toSet(),
+            initialLoadout = settings.value.heroLoadout
         )
         sim.remotePlayersProvider = { multiplayerEngine.remotePlayers.toList() }
         sim.onBlockChanged = { wx, y, wz, bid ->

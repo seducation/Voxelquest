@@ -4,7 +4,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 enum class GameMode {
-    SURVIVAL, CREATIVE
+    SURVIVAL, CREATIVE, ZOMBIES
 }
 
 @Entity(tableName = "worlds")

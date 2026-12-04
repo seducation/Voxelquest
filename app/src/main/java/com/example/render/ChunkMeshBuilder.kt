@@ -59,13 +59,31 @@ object ChunkMeshBuilder {
                     val fx = wx.toFloat()
                     val fy = y.toFloat()
                     val fz = wz.toFloat()
+                    val colTop = columnTop[lz * Chunk.CHUNK_SIZE + lx]
+                    val skyBase = if (y >= colTop - 1) 1.0f else if (y >= colTop - 4) 0.65f else 0.25f
+
+                    if (block == BlockType.TORCH_BLOCK) {
+                        // Slim 3D torch post + glowing head so placed torches look like real 3D torches
+                        emitSubBox(
+                            transFloats, BlockType.WOOD_LOG.sideTile, BlockType.WOOD_LOG.topTile,
+                            fx + 0.40f, fy, fz + 0.40f,
+                            fx + 0.60f, fy + 0.56f, fz + 0.60f,
+                            emissive = 0.65f, skyExpose = 1.0f
+                        )
+                        emitSubBox(
+                            transFloats, BlockType.TORCH_BLOCK.sideTile, BlockType.TORCH_BLOCK.topTile,
+                            fx + 0.35f, fy + 0.56f, fz + 0.35f,
+                            fx + 0.65f, fy + 0.80f, fz + 0.65f,
+                            emissive = 1.0f, skyExpose = 1.0f
+                        )
+                        continue
+                    }
+
                     val isTrans = block.isTransparent && !block.isLiquid
                     val isWaterOrTrans = block == BlockType.WATER || isTrans
                     val target = if (isWaterOrTrans) transFloats else opaqueFloats
 
                     val topYOffset = if (block.isLiquid) 0.86f else 1f
-                    val colTop = columnTop[lz * Chunk.CHUNK_SIZE + lx]
-                    val skyBase = if (y >= colTop - 1) 1.0f else if (y >= colTop - 4) 0.65f else 0.25f
 
                     // +Y Top face
                     val up = if (y + 1 < Chunk.CHUNK_HEIGHT) chunk.getBlock(lx, y + 1, lz) else BlockType.AIR
@@ -173,6 +191,23 @@ object ChunkMeshBuilder {
         if (self == BlockType.GLASS && neighbor == BlockType.GLASS) return false
         if (self == BlockType.LADDER && neighbor == BlockType.LADDER) return false
         return neighbor.isTransparent
+    }
+
+    private fun emitSubBox(
+        out: FloatArrayList,
+        sideTile: Int,
+        topTile: Int,
+        x0: Float, y0: Float, z0: Float,
+        x1: Float, y1: Float, z1: Float,
+        emissive: Float,
+        skyExpose: Float
+    ) {
+        emitQuad(out, topTile, x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0, 1.0f, emissive, skyExpose)
+        emitQuad(out, sideTile, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0.60f, emissive, skyExpose)
+        emitQuad(out, sideTile, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0.85f, emissive, skyExpose)
+        emitQuad(out, sideTile, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, 0.85f, emissive, skyExpose)
+        emitQuad(out, sideTile, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, 0.76f, emissive, skyExpose)
+        emitQuad(out, sideTile, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, 0.76f, emissive, skyExpose)
     }
 
     private fun emitQuad(

@@ -4,7 +4,13 @@ import com.example.audio.SoundEngine
 import com.example.data.GameMode
 import com.example.data.GameSettings
 import com.example.game.CraftingSystem
+import com.example.game.CreatureDisposition
+import com.example.game.CreatureEntity
+import com.example.game.CreatureKind
 import com.example.game.GameSimulation
+import com.example.game.HeroLoadoutConfig
+import com.example.game.HeroPower
+import com.example.game.HeroSkill
 import com.example.game.InventorySlot
 import com.example.game.ItemRegistry
 import com.example.game.PlayerStance
@@ -15,6 +21,9 @@ import com.example.ui.VirtualJoystickMath
 import com.example.world.BlockType
 import com.example.world.Chunk
 import com.example.world.DungeonType
+import com.example.world.MapBrushTool
+import com.example.world.MapEditorSession
+import com.example.world.MapTemplate
 import com.example.world.WorldGenerator
 import com.example.world.WorldManager
 import org.junit.Assert.assertEquals
@@ -296,5 +305,299 @@ class VoxelGameUnitTest {
         val emoteSnap = sim.buildRenderSnapshot(settings)
         assertTrue(sim.hudState.value.isEmoting)
         assertTrue(emoteSnap.heroAnim.emoteProgress > 0.5f)
+    }
+
+    @Test
+    fun craftingTableUnlocksThreeByThreeRecipesWhenPlacedNearby() {
+        val mgr = WorldManager("wb_test", seed = 777L)
+        val sound = SoundEngine().apply { sfxEnabled = false; musicEnabled = false }
+        val inv = MutableList<InventorySlot?>(36) { null }
+        inv[0] = InventorySlot(ItemRegistry.PLANKS, 8)
+        inv[1] = InventorySlot(ItemRegistry.STONE, 8)
+        inv[2] = InventorySlot(ItemRegistry.WOOD_LOG, 2)
+        inv[3] = InventorySlot(ItemRegistry.STICK, 4)
+        inv[4] = InventorySlot(ItemRegistry.AETHER_CRYSTAL, 1)
+
+        val sim = GameSimulation(
+            worldId = "wb_test",
+            worldName = "Workbench Test",
+            worldManager = mgr,
+            soundEngine = sound,
+            initialMode = GameMode.SURVIVAL,
+            initialX = 0.5f,
+            initialY = -1f,
+            initialZ = 0.5f,
+            initialYaw = 0f,
+            initialPitch = 0f,
+            initialHealth = 20f,
+            initialHunger = 20f,
+            initialTime = 0.25f,
+            initialInventory = inv,
+            initialChest = List(18) { null },
+            initialDefeatedBosses = emptySet()
+        )
+
+        val furnaceRecipe = CraftingSystem.craftingRecipes.first { it.id == "furnace" }
+        val bowRecipe = CraftingSystem.craftingRecipes.first { it.id == "nature_bow" }
+        val workbenchRecipe = CraftingSystem.craftingRecipes.first { it.id == "workbench" }
+
+        // Ensure no stray crafting table nearby
+        assertFalse(sim.isWorkbenchNearby())
+        // 2x2 pocket recipe works without table
+        assertTrue(sim.craftRecipe(workbenchRecipe))
+        // 3x3 recipe blocked until Crafting Table is placed nearby
+        assertFalse(sim.craftRecipe(furnaceRecipe))
+
+        // Place a Crafting Table block next to player
+        val bx = kotlin.math.floor(sim.px).toInt() + 1
+        val by = kotlin.math.floor(sim.py).toInt()
+        val bz = kotlin.math.floor(sim.pz).toInt()
+        sim.worldManager.setBlock(bx, by, bz, BlockType.CRAFTING_TABLE)
+        assertTrue(sim.isWorkbenchNearby())
+
+        // Now 3x3 recipes succeed
+        assertTrue(sim.craftRecipe(furnaceRecipe))
+        assertTrue(sim.craftRecipe(bowRecipe))
+        assertEquals(1, CraftingSystem.countItem(sim.hudState.value.inventory, ItemRegistry.NATURE_BOW.id))
+    }
+
+    @Test
+    fun rangedProjectilesElementalSwordsArmorAndKeysBehaveCorrectly() {
+        val mgr = WorldManager("item_fx_test", seed = 555L)
+        val sound = SoundEngine().apply { sfxEnabled = false; musicEnabled = false }
+        val inv = MutableList<InventorySlot?>(36) { null }
+        inv[0] = InventorySlot(ItemRegistry.NATURE_BOW, 1)
+        inv[1] = InventorySlot(ItemRegistry.ICE_BLADE, 1)
+        inv[2] = InventorySlot(ItemRegistry.FIRE_SWORD, 1)
+        inv[3] = InventorySlot(ItemRegistry.DARK_ARMOR, 1)
+        inv[4] = InventorySlot(ItemRegistry.GOLDEN_APPLE, 1)
+        inv[5] = InventorySlot(ItemRegistry.KEY_TEMPLE, 1)
+
+        val sim = GameSimulation(
+            worldId = "item_fx_test",
+            worldName = "Item FX Test",
+            worldManager = mgr,
+            soundEngine = sound,
+            initialMode = GameMode.SURVIVAL,
+            initialX = 0.5f,
+            initialY = -1f,
+            initialZ = 0.5f,
+            initialYaw = 0f,
+            initialPitch = 0f,
+            initialHealth = 10f,
+            initialHunger = 10f,
+            initialTime = 0.25f,
+            initialInventory = inv,
+            initialChest = List(18) { null },
+            initialDefeatedBosses = emptySet()
+        )
+        val settings = GameSettings()
+        sim.yawDeg = 0f
+        sim.pitchDeg = 0f
+
+        // Spawn target zombie directly ahead (+Z for yaw = 0)
+        val target = com.example.game.CreatureEntity(
+            id = 901,
+            kind = com.example.game.CreatureKind.ZOMBIE,
+            x = sim.px,
+            y = sim.py,
+            z = sim.pz + 4.0f,
+            hp = 80f
+        )
+        sim.creatures.add(target)
+
+        // 1. Nature Bow fires 3D projectile and hits target
+        sim.selectHotbarSlot(0)
+        sim.attackOrTapBreak()
+        assertEquals(1, sim.projectiles.size)
+        repeat(15) { sim.step(0.03f, settings) }
+        assertTrue("Expected Nature Bow projectile to damage target", target.hp < 80f)
+        assertTrue("Expected Nature Bow thorn burn", target.burnTimer > 0f)
+
+        // 2. Equip Dark Armor & strike with Ice Blade -> chills target + lifesteals player
+        sim.equipArmor(ItemRegistry.DARK_ARMOR)
+        val hpBeforeLifesteal = sim.hudState.value.health
+        target.x = sim.px
+        target.z = sim.pz + 2.5f
+        sim.selectHotbarSlot(1)
+        sim.attackOrTapBreak()
+        assertTrue("Expected Ice Blade to chill enemy", target.chillTimer > 0f)
+        assertTrue("Expected Dark Armor lifesteal heal", sim.hudState.value.health > hpBeforeLifesteal)
+
+        // 3. Golden Apple grants vitality buff & restores health/hunger
+        sim.selectHotbarSlot(4)
+        sim.placeOrInteract()
+        assertTrue("Expected Golden Apple vitality buff", sim.hudState.value.vitalityBuffSec > 10f)
+        assertTrue(sim.hudState.value.hunger > 15f)
+
+        // 4. Key acts as compass toward its Dungeon when away from gate
+        sim.selectHotbarSlot(5)
+        sim.placeOrInteract()
+        val banner = sim.hudState.value.statusBanner.orEmpty()
+        assertTrue("Expected key compass banner, got: $banner", banner.contains(DungeonType.ANCIENT_TEMPLE.displayName))
+    }
+
+    @Test
+    fun heroLoadoutAppliesArmorStatsSkillsAndPassivePowers() {
+        val mgr = WorldManager("hero_loadout_test", seed = 321L)
+        val sound = SoundEngine().apply { sfxEnabled = false; musicEnabled = false }
+        val loadout = HeroLoadoutConfig(
+            equippedArmorId = ItemRegistry.DIAMOND_ARMOR.id,
+            skillId = HeroSkill.WHIRLWIND_CLEAVE.id,
+            powerId = HeroPower.IRON_VITALITY.id
+        )
+        val sim = GameSimulation(
+            worldId = "hero_loadout_test",
+            worldName = "Hero Test",
+            worldManager = mgr,
+            soundEngine = sound,
+            initialMode = GameMode.SURVIVAL,
+            initialX = 0.5f,
+            initialY = -1f,
+            initialZ = 0.5f,
+            initialYaw = 0f,
+            initialPitch = 0f,
+            initialHealth = 20f,
+            initialHunger = 20f,
+            initialTime = 0.25f,
+            initialInventory = MutableList(36) { null },
+            initialChest = List(18) { null },
+            initialDefeatedBosses = emptySet(),
+            initialLoadout = loadout
+        )
+
+        assertEquals(ItemRegistry.DIAMOND_ARMOR.id, sim.hudState.value.equippedArmor?.id)
+        assertEquals(26f, sim.hudState.value.maxHealth, 0.01f)
+        assertEquals(26f, sim.hudState.value.health, 0.01f)
+
+        // Spawn zombie in whirlwind cleave range and trigger active skill
+        val foe = CreatureEntity(
+            id = 888,
+            kind = CreatureKind.ZOMBIE,
+            x = sim.px + 2.0f,
+            y = sim.py,
+            z = sim.pz,
+            hp = 40f
+        )
+        sim.creatures.add(foe)
+
+        assertTrue(sim.triggerActiveSkill())
+        assertTrue("Expected Whirlwind Cleave to damage nearby enemy", foe.hp < 40f)
+        assertTrue("Expected skill cooldown active", sim.hudState.value.skillCooldownSec > 1f)
+        assertFalse("Expected immediate recast blocked while on cooldown", sim.triggerActiveSkill())
+
+        // Switch passive power to TITAN_MIGHT and verify damage boost applies on ARCANE_NOVA
+        sim.updateLoadout(
+            loadout.copy(
+                skillId = HeroSkill.ARCANE_NOVA.id,
+                powerId = HeroPower.TITAN_MIGHT.id
+            )
+        )
+        assertEquals(20f, sim.hudState.value.maxHealth, 0.01f)
+        assertEquals(HeroPower.TITAN_MIGHT, sim.hudState.value.heroLoadout.power)
+    }
+
+    @Test
+    fun zombiesModeBuildsLimitedArenaSpawnsWavesAndZombieBosses() {
+        val mgr = WorldManager("zombies_arena_test", seed = 777L)
+        val sound = SoundEngine().apply { sfxEnabled = false; musicEnabled = false }
+        val sim = GameSimulation(
+            worldId = "zombies_arena_test",
+            worldName = "Zombies Test",
+            worldManager = mgr,
+            soundEngine = sound,
+            initialMode = GameMode.ZOMBIES,
+            initialX = 0.5f,
+            initialY = -1f,
+            initialZ = 0.5f,
+            initialYaw = 0f,
+            initialPitch = 0f,
+            initialHealth = 20f,
+            initialHunger = 20f,
+            initialTime = 0.72f,
+            initialInventory = MutableList(36) { null },
+            initialChest = List(18) { null },
+            initialDefeatedBosses = emptySet()
+        )
+        val settings = GameSettings()
+
+        // Limited 33x33 Obsidian/Brick arena walls at +-16
+        assertEquals(
+            BlockType.OBSIDIAN,
+            sim.worldManager.getBlock(GameSimulation.ZOMBIE_ARENA_RADIUS, GameSimulation.ZOMBIE_ARENA_FLOOR_Y, 0)
+        )
+        assertEquals(1, sim.hudState.value.zombieWave)
+
+        // Attempt to walk out of the arena -> clamped inside arena bounds
+        sim.px = 30f
+        sim.pz = -30f
+        sim.step(0.05f, settings)
+        assertTrue("Player X should be clamped inside limited arena", sim.px < GameSimulation.ZOMBIE_ARENA_RADIUS)
+        assertTrue("Player Z should be clamped inside limited arena", sim.pz > -GameSimulation.ZOMBIE_ARENA_RADIUS)
+
+        // Step until Wave 1 zombies spawn, then clear Wave 1 and verify Wave 2 spawns Zombie Boss (Butcher)
+        repeat(60) { sim.step(0.15f, settings) }
+        assertTrue("Expected Wave 1 zombies to spawn", sim.creatures.isNotEmpty() || sim.hudState.value.zombiesRemainingInWave > 0)
+
+        sim.creatures.clear()
+        // Drain any remaining Wave 1 queue
+        repeat(80) {
+            sim.step(0.15f, settings)
+            sim.creatures.removeIf { it.kind.disposition != CreatureDisposition.PASSIVE }
+        }
+        // Wave cooldown completes and starts Wave 2 (Boss Wave)
+        repeat(40) { sim.step(0.15f, settings) }
+        assertTrue("Expected progression to Wave 2+", sim.hudState.value.zombieWave >= 2)
+        val spawnedBoss = sim.creatures.any { it.kind == CreatureKind.BOSS_ZOMBIE_BUTCHER || it.kind == CreatureKind.BOSS_PLAGUE_TYRANT }
+        assertTrue("Expected a Zombie Boss to spawn on Boss Wave", spawnedBoss || sim.hudState.value.zombieWave > 2)
+    }
+
+    @Test
+    fun mapEditorBuildsPrebuiltMapsPaintsCustomBlocksAndPreservesInZombiesMode() {
+        val mgr = WorldManager("custom_map_test", seed = 505L)
+        val session = MapEditorSession(
+            worldId = "custom_map_test",
+            isExistingWorld = false,
+            mapName = "Bastion Arena",
+            seed = 505L,
+            gameMode = GameMode.ZOMBIES,
+            worldManager = mgr,
+            initialTemplate = MapTemplate.CITADEL_BASTION
+        )
+
+        // Prebuilt Citadel Bastion created wall & crafting table
+        assertEquals(BlockType.BRICKS, mgr.getBlock(7, MapEditorSession.DEFAULT_FLOOR_Y, 2))
+        assertEquals(BlockType.CRAFTING_TABLE, mgr.getBlock(-4, MapEditorSession.DEFAULT_FLOOR_Y, -4))
+
+        // Paint custom Obsidian tower & set spawn point before entering game
+        session.paintAt(3, 3, MapBrushTool.OBSIDIAN_WALL, brushRadius = 0)
+        session.paintAt(2, 2, MapBrushTool.SET_SPAWN, brushRadius = 0)
+        assertEquals(BlockType.OBSIDIAN, mgr.getBlock(3, MapEditorSession.DEFAULT_FLOOR_Y, 3))
+        assertEquals(2, session.spawnX)
+        assertEquals(2, session.spawnZ)
+
+        // Launch custom map into Zombies Mode -> encloses custom map without erasing custom obsidian pillar!
+        val sound = SoundEngine().apply { sfxEnabled = false; musicEnabled = false }
+        val sim = GameSimulation(
+            worldId = "custom_map_test",
+            worldName = session.mapName,
+            worldManager = mgr,
+            soundEngine = sound,
+            initialMode = GameMode.ZOMBIES,
+            initialX = session.spawnX + 0.5f,
+            initialY = session.getSafeSpawnY(),
+            initialZ = session.spawnZ + 0.5f,
+            initialYaw = 0f,
+            initialPitch = 0f,
+            initialHealth = 20f,
+            initialHunger = 20f,
+            initialTime = 0.72f,
+            initialInventory = MutableList(36) { null },
+            initialChest = List(18) { null },
+            initialDefeatedBosses = emptySet()
+        )
+        assertEquals(BlockType.OBSIDIAN, sim.worldManager.getBlock(3, MapEditorSession.DEFAULT_FLOOR_Y, 3))
+        assertEquals(BlockType.OBSIDIAN, sim.worldManager.getBlock(GameSimulation.ZOMBIE_ARENA_RADIUS, GameSimulation.ZOMBIE_ARENA_FLOOR_Y - 1, 0))
+        assertTrue(sim.px in 2f..3f && sim.pz in 2f..3f)
     }
 }

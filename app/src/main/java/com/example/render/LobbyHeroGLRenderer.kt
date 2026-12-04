@@ -4,6 +4,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import com.example.game.HeroAnimState
+import com.example.game.ItemCategory
 import com.example.game.PlayerStance
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -16,7 +17,12 @@ class LobbyHeroGLRenderer : GLSurfaceView.Renderer {
     @Volatile var userYawDeg: Float = 14f
     @Volatile var armorColorHex: Long = 0xFF475569L
     @Volatile var accentColorHex: Long = 0xFF38BDF8L
+    @Volatile var trimColorHex: Long = 0xFFF59E0BL
     @Volatile var weaponColorHex: Long = 0xFF22D3EEL
+    @Volatile var heldItemId: String? = "diamond_sword"
+    @Volatile var heldCategory: ItemCategory = ItemCategory.SWORD
+    @Volatile var equippedArmorId: String? = null
+    @Volatile var capeStyleId: String = "knight"
     @Volatile var previewPoseIndex: Int = 0
 
     companion object {
@@ -189,7 +195,12 @@ class LobbyHeroGLRenderer : GLSurfaceView.Renderer {
             accentColor = accentColorHex,
             weaponColor = weaponColorHex,
             lightLevel = 1.0f,
-            hero = heroState
+            hero = heroState,
+            heldCategory = heldCategory,
+            heldItemId = heldItemId,
+            equippedArmorId = equippedArmorId,
+            trimColor = trimColorHex,
+            capeStyleId = capeStyleId
         )
 
         // 3. Drifting ambient snow & Aether embers

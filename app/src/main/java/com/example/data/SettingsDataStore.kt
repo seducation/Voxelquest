@@ -5,7 +5,9 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.game.HeroLoadoutConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -35,7 +37,8 @@ data class HudLayoutConfig(
     val crouch: HudPosition = HudPosition(0.20f, 0.66f, 1.0f),
     val lie: HudPosition = HudPosition(0.03f, 0.48f, 1.0f),
     val climb: HudPosition = HudPosition(0.83f, 0.67f, 1.0f),
-    val emote: HudPosition = HudPosition(0.76f, 0.46f, 1.0f)
+    val emote: HudPosition = HudPosition(0.76f, 0.46f, 1.0f),
+    val skill: HudPosition = HudPosition(0.70f, 0.72f, 1.0f)
 ) {
     fun clamped(): HudLayoutConfig = HudLayoutConfig(
         dpad = dpad.clamped(),
@@ -49,7 +52,8 @@ data class HudLayoutConfig(
         crouch = crouch.clamped(),
         lie = lie.clamped(),
         climb = climb.clamped(),
-        emote = emote.clamped()
+        emote = emote.clamped(),
+        skill = skill.clamped()
     )
 }
 
@@ -59,7 +63,8 @@ data class GameSettings(
     val renderDistance: Int = 3,
     val lookSensitivity: Float = 1.0f,
     val invertY: Boolean = false,
-    val hudLayout: HudLayoutConfig = HudLayoutConfig()
+    val hudLayout: HudLayoutConfig = HudLayoutConfig(),
+    val heroLoadout: HeroLoadoutConfig = HeroLoadoutConfig()
 )
 
 class SettingsRepository(private val context: Context) {
@@ -105,6 +110,17 @@ class SettingsRepository(private val context: Context) {
     private val KEY_EMOTE_X = floatPreferencesKey("hud_emote_x")
     private val KEY_EMOTE_Y = floatPreferencesKey("hud_emote_y")
     private val KEY_EMOTE_S = floatPreferencesKey("hud_emote_s")
+    private val KEY_SKILL_X = floatPreferencesKey("hud_skill_x")
+    private val KEY_SKILL_Y = floatPreferencesKey("hud_skill_y")
+    private val KEY_SKILL_S = floatPreferencesKey("hud_skill_s")
+
+    private val KEY_HERO_SKIN = stringPreferencesKey("hero_skin_id")
+    private val KEY_HERO_VISOR = stringPreferencesKey("hero_visor_id")
+    private val KEY_HERO_CAPE = stringPreferencesKey("hero_cape_id")
+    private val KEY_HERO_ARMOR = stringPreferencesKey("hero_armor_id")
+    private val KEY_HERO_WEAPON = stringPreferencesKey("hero_weapon_id")
+    private val KEY_HERO_SKILL = stringPreferencesKey("hero_skill_id")
+    private val KEY_HERO_POWER = stringPreferencesKey("hero_power_id")
 
     private fun readSettings(prefs: androidx.datastore.preferences.core.Preferences): GameSettings {
         val defaults = HudLayoutConfig()
@@ -168,15 +184,31 @@ class SettingsRepository(private val context: Context) {
                 prefs[KEY_EMOTE_X] ?: defaults.emote.xFrac,
                 prefs[KEY_EMOTE_Y] ?: defaults.emote.yFrac,
                 prefs[KEY_EMOTE_S] ?: defaults.emote.scale
+            ),
+            skill = HudPosition(
+                prefs[KEY_SKILL_X] ?: defaults.skill.xFrac,
+                prefs[KEY_SKILL_Y] ?: defaults.skill.yFrac,
+                prefs[KEY_SKILL_S] ?: defaults.skill.scale
             )
         ).clamped()
+        val defaultLoadout = HeroLoadoutConfig()
+        val loadout = HeroLoadoutConfig(
+            skinId = prefs[KEY_HERO_SKIN] ?: defaultLoadout.skinId,
+            visorId = prefs[KEY_HERO_VISOR] ?: defaultLoadout.visorId,
+            capeStyleId = prefs[KEY_HERO_CAPE] ?: defaultLoadout.capeStyleId,
+            equippedArmorId = prefs[KEY_HERO_ARMOR]?.takeIf { it.isNotBlank() },
+            displayWeaponId = prefs[KEY_HERO_WEAPON] ?: defaultLoadout.displayWeaponId,
+            skillId = prefs[KEY_HERO_SKILL] ?: defaultLoadout.skillId,
+            powerId = prefs[KEY_HERO_POWER] ?: defaultLoadout.powerId
+        )
         return GameSettings(
             sfxEnabled = prefs[KEY_SFX] ?: true,
             musicEnabled = prefs[KEY_MUSIC] ?: true,
             renderDistance = (prefs[KEY_RENDER_DIST] ?: 3).coerceIn(2, 5),
             lookSensitivity = (prefs[KEY_SENSITIVITY] ?: 1.0f).coerceIn(0.4f, 2.2f),
             invertY = prefs[KEY_INVERT_Y] ?: false,
-            hudLayout = layout
+            hudLayout = layout,
+            heroLoadout = loadout
         )
     }
 
@@ -229,6 +261,17 @@ class SettingsRepository(private val context: Context) {
             prefs[KEY_EMOTE_X] = updated.hudLayout.emote.xFrac
             prefs[KEY_EMOTE_Y] = updated.hudLayout.emote.yFrac
             prefs[KEY_EMOTE_S] = updated.hudLayout.emote.scale
+            prefs[KEY_SKILL_X] = updated.hudLayout.skill.xFrac
+            prefs[KEY_SKILL_Y] = updated.hudLayout.skill.yFrac
+            prefs[KEY_SKILL_S] = updated.hudLayout.skill.scale
+
+            prefs[KEY_HERO_SKIN] = updated.heroLoadout.skinId
+            prefs[KEY_HERO_VISOR] = updated.heroLoadout.visorId
+            prefs[KEY_HERO_CAPE] = updated.heroLoadout.capeStyleId
+            prefs[KEY_HERO_ARMOR] = updated.heroLoadout.equippedArmorId ?: ""
+            prefs[KEY_HERO_WEAPON] = updated.heroLoadout.displayWeaponId
+            prefs[KEY_HERO_SKILL] = updated.heroLoadout.skillId
+            prefs[KEY_HERO_POWER] = updated.heroLoadout.powerId
         }
     }
 }

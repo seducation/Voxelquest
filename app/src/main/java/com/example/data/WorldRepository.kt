@@ -21,30 +21,50 @@ class WorldRepository(
         return File(context.filesDir, "worlds/$worldId/chunks").apply { mkdirs() }
     }
 
-    suspend fun createNewWorld(name: String, seed: Long, mode: GameMode): WorldEntity = withContext(Dispatchers.IO) {
-        val worldId = UUID.randomUUID().toString().take(10)
-        val starterInventory = if (mode == GameMode.SURVIVAL) {
-            listOf(
-                InventorySlot(ItemRegistry.WOOD_PICKAXE, 1),
-                InventorySlot(ItemRegistry.WOOD_SWORD, 1),
-                InventorySlot(ItemRegistry.TORCH, 12),
-                InventorySlot(ItemRegistry.LADDER, 12),
-                InventorySlot(ItemRegistry.APPLE, 4),
-                InventorySlot(ItemRegistry.PLANKS, 16)
-            )
-        } else {
-            listOf(
-                InventorySlot(ItemRegistry.DIAMOND_SWORD, 1),
-                InventorySlot(ItemRegistry.DIAMOND_PICKAXE, 1),
-                InventorySlot(ItemRegistry.GRASS, 64),
-                InventorySlot(ItemRegistry.STONE, 64),
-                InventorySlot(ItemRegistry.PLANKS, 64),
-                InventorySlot(ItemRegistry.GLASS, 64),
-                InventorySlot(ItemRegistry.LADDER, 64),
-                InventorySlot(ItemRegistry.TORCH, 64),
-                InventorySlot(ItemRegistry.CRAFTING_TABLE, 16)
-            )
-        }
+    fun newWorldId(): String = UUID.randomUUID().toString().take(10)
+
+    fun starterInventoryFor(mode: GameMode): List<InventorySlot> = when (mode) {
+        GameMode.SURVIVAL -> listOf(
+            InventorySlot(ItemRegistry.WOOD_PICKAXE, 1),
+            InventorySlot(ItemRegistry.WOOD_SWORD, 1),
+            InventorySlot(ItemRegistry.TORCH, 12),
+            InventorySlot(ItemRegistry.LADDER, 12),
+            InventorySlot(ItemRegistry.APPLE, 4),
+            InventorySlot(ItemRegistry.PLANKS, 16),
+            InventorySlot(ItemRegistry.CRAFTING_TABLE, 1)
+        )
+        GameMode.ZOMBIES -> listOf(
+            InventorySlot(ItemRegistry.IRON_SWORD, 1),
+            InventorySlot(ItemRegistry.COOKED_STEAK, 8),
+            InventorySlot(ItemRegistry.GOLDEN_APPLE, 2),
+            InventorySlot(ItemRegistry.TORCH, 4)
+        )
+        GameMode.CREATIVE -> listOf(
+            InventorySlot(ItemRegistry.DIAMOND_SWORD, 1),
+            InventorySlot(ItemRegistry.DIAMOND_PICKAXE, 1),
+            InventorySlot(ItemRegistry.GRASS, 64),
+            InventorySlot(ItemRegistry.STONE, 64),
+            InventorySlot(ItemRegistry.PLANKS, 64),
+            InventorySlot(ItemRegistry.GLASS, 64),
+            InventorySlot(ItemRegistry.LADDER, 64),
+            InventorySlot(ItemRegistry.TORCH, 64),
+            InventorySlot(ItemRegistry.CRAFTING_TABLE, 16)
+        )
+    }
+
+    suspend fun createNewWorld(name: String, seed: Long, mode: GameMode): WorldEntity =
+        createNewWorldWithId(newWorldId(), name, seed, mode)
+
+    suspend fun createNewWorldWithId(
+        worldId: String,
+        name: String,
+        seed: Long,
+        mode: GameMode,
+        spawnX: Float? = null,
+        spawnY: Float = -1f,
+        spawnZ: Float? = null
+    ): WorldEntity = withContext(Dispatchers.IO) {
+        val starterInventory = starterInventoryFor(mode)
         val offsetX = ((seed xor (seed ushr 16)) % 17L).toInt()
         val offsetZ = (((seed * 31L) xor (seed ushr 11)) % 17L).toInt()
         val entity = WorldEntity(
@@ -52,9 +72,9 @@ class WorldRepository(
             name = name.ifBlank { "New Frontier" },
             seed = seed,
             gameMode = mode.name,
-            playerX = offsetX + 0.5f,
-            playerY = -1f,
-            playerZ = offsetZ + 0.5f,
+            playerX = spawnX ?: (offsetX + 0.5f),
+            playerY = spawnY,
+            playerZ = spawnZ ?: (offsetZ + 0.5f),
             yawDeg = 0f,
             pitchDeg = -8f,
             health = 20f,
@@ -69,12 +89,50 @@ class WorldRepository(
         entity
     }
 
+    suspend fun saveEditedWorld(
+        existing: WorldEntity?,
+        worldId: String,
+        name: String,
+        seed: Long,
+        mode: GameMode,
+        spawnX: Float,
+        spawnY: Float,
+        spawnZ: Float
+    ): WorldEntity = withContext(Dispatchers.IO) {
+        if (existing == null) {
+            createNewWorldWithId(
+                worldId = worldId,
+                name = name,
+                seed = seed,
+                mode = mode,
+                spawnX = spawnX,
+                spawnY = spawnY,
+                spawnZ = spawnZ
+            )
+        } else {
+            val updated = existing.copy(
+                name = name.ifBlank { existing.name },
+                gameMode = mode.name,
+                playerX = spawnX,
+                playerY = spawnY,
+                playerZ = spawnZ,
+                lastPlayedMs = System.currentTimeMillis()
+            )
+            worldDao.upsertWorld(updated)
+            updated
+        }
+    }
+
     suspend fun saveWorld(entity: WorldEntity) = withContext(Dispatchers.IO) {
         worldDao.upsertWorld(entity.copy(lastPlayedMs = System.currentTimeMillis()))
     }
 
     suspend fun deleteWorld(worldId: String) = withContext(Dispatchers.IO) {
         worldDao.deleteWorldById(worldId)
+        File(context.filesDir, "worlds/$worldId").deleteRecursively()
+    }
+
+    fun deleteWorldDirectoryOnly(worldId: String) {
         File(context.filesDir, "worlds/$worldId").deleteRecursively()
     }
 

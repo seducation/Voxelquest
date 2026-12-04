@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenWith
@@ -75,6 +77,7 @@ import com.example.data.GameMode
 import com.example.data.GameSettings
 import com.example.game.ActiveModal
 import com.example.game.AiPanelUiState
+import com.example.game.CraftingRecipe
 import com.example.game.CraftingSystem
 import com.example.game.GameItem
 import com.example.game.GameSimulation
@@ -242,6 +245,7 @@ private fun InventoryModalContent(hud: HudState, sim: GameSimulation) {
                     hud = hud,
                     heldItem = activeHeldItem,
                     inspectedItem = inspectedItem,
+                    onOpenCrafting = { sim.setModal(ActiveModal.CRAFTING) },
                     modifier = Modifier.width(196.dp).fillMaxHeight()
                 )
 
@@ -286,7 +290,8 @@ private fun InventoryModalContent(hud: HudState, sim: GameSimulation) {
                     hud = hud,
                     heldItem = activeHeldItem,
                     inspectedItem = inspectedItem,
-                    selectedSlotIdx = selectedSlotIdx
+                    selectedSlotIdx = selectedSlotIdx,
+                    onOpenCrafting = { sim.setModal(ActiveModal.CRAFTING) }
                 )
 
                 InventoryGridArea(
@@ -307,6 +312,7 @@ private fun HeroGearPreviewCard(
     hud: HudState,
     heldItem: GameItem?,
     inspectedItem: GameItem?,
+    onOpenCrafting: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -339,6 +345,7 @@ private fun HeroGearPreviewCard(
             VoxelHeroGearPreview(
                 equippedArmor = hud.equippedArmor,
                 heldItem = heldItem,
+                heroLoadout = hud.heroLoadout,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -389,9 +396,11 @@ private fun HeroGearPreviewCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Defense: ${(hud.armorDefense * 100).toInt()}%",
+                        text = "Def ${(hud.armorDefense * 100).toInt()}% • ${hud.heroLoadout.skill.shortLabel} / ${hud.heroLoadout.power.displayName}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = VoxelCyan
+                        color = VoxelCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -435,6 +444,20 @@ private fun HeroGearPreviewCard(
                     )
                 }
             }
+
+            OutlinedButton(
+                onClick = onOpenCrafting,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.fillMaxWidth().height(40.dp).testTag("inv_open_crafting_btn")
+            ) {
+                Icon(Icons.Default.Handyman, contentDescription = null, tint = VoxelAmber, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (hud.hasNearbyWorkbench) "Crafting (3×3)" else "Crafting (2×2)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = VoxelAmber
+                )
+            }
         }
     }
 }
@@ -444,7 +467,8 @@ private fun CompactHeroGearStrip(
     hud: HudState,
     heldItem: GameItem?,
     inspectedItem: GameItem?,
-    selectedSlotIdx: Int?
+    selectedSlotIdx: Int?,
+    onOpenCrafting: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -460,6 +484,7 @@ private fun CompactHeroGearStrip(
         VoxelHeroGearPreview(
             equippedArmor = hud.equippedArmor,
             heldItem = heldItem,
+            heroLoadout = hud.heroLoadout,
             modifier = Modifier
                 .width(110.dp)
                 .fillMaxHeight()
@@ -532,6 +557,20 @@ private fun CompactHeroGearStrip(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = onOpenCrafting,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.fillMaxWidth().height(34.dp).testTag("inv_open_crafting_btn")
+            ) {
+                Icon(Icons.Default.Handyman, contentDescription = null, tint = VoxelAmber, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = if (hud.hasNearbyWorkbench) "Crafting Table (3×3 Ready)" else "Open Pocket Crafting (2×2)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VoxelAmber
+                )
             }
         }
     }
@@ -654,36 +693,482 @@ private fun InventoryGridArea(
 
 private fun itemStatsSummary(item: GameItem?): String = when {
     item == null -> "Tap a slot or select hotbar"
-    item.category == ItemCategory.ARMOR -> "Tap to equip • +${(item.defenseBonus * 100).toInt()}% Defense"
-    item.category == ItemCategory.SWORD || item.category == ItemCategory.RANGED -> "Damage ${item.attackDamage.toInt()} • ${item.rarity.displayName}"
-    item.category == ItemCategory.PICKAXE -> "Mining Power ${item.miningPower}x"
-    item.category == ItemCategory.FOOD -> "Restores +${item.hungerRestore.toInt()} Food"
+    item.category == ItemCategory.ARMOR -> "Tap USE/slot • +${(item.defenseBonus * 100).toInt()}% Def ${if (item.specialEffect.isNotEmpty()) "• ${item.specialEffect}" else ""}"
+    item.id == ItemRegistry.TRIDENT_DEEP.id -> "Damage ${item.attackDamage.toInt()} • USE Throws Tidal Spear + Swim Boost"
+    item.category == ItemCategory.RANGED -> "Damage ${item.attackDamage.toInt()} • Fires 3D Projectiles"
+    item.category == ItemCategory.SWORD -> "Damage ${item.attackDamage.toInt()} ${if (item.specialEffect.isNotEmpty()) "• ${item.specialEffect}" else "• ${item.rarity.displayName}"}"
+    item.category == ItemCategory.PICKAXE -> "Mining Power ${item.miningPower}x • Dmg ${item.attackDamage.toInt()}"
+    item.category == ItemCategory.FOOD -> "Restores +${item.hungerRestore.toInt()} Food, +${item.healthRestore.toInt()} HP"
+    item.id == ItemRegistry.TORCH.id -> "Lights dark areas when held or placed"
+    item.id == ItemRegistry.CRAFTING_TABLE.id -> "Place & tap to unlock 3×3 Gear Recipes"
     item.category == ItemCategory.BLOCK -> "Placeable Block • ${item.rarity.displayName}"
-    item.category == ItemCategory.KEY -> "Unlocks Boss Vault"
+    item.category == ItemCategory.KEY -> "Use to unlock gate or locate Dungeon"
+    item.id == ItemRegistry.AETHER_CRYSTAL.id -> "Use for +6 HP & Swiftness Surge"
+    item.id == ItemRegistry.BONE.id -> "Use near animals to befriend & heal"
     else -> "${item.rarity.displayName} Material"
+}
+
+private enum class CraftingFilter(val label: String) {
+    ALL("All"),
+    POCKET("Pocket 2×2"),
+    GEAR("Tools & Gear"),
+    BLOCKS_KEYS("Blocks & Keys")
+}
+
+private fun recipeMatchesFilter(recipe: CraftingRecipe, filter: CraftingFilter): Boolean = when (filter) {
+    CraftingFilter.ALL -> true
+    CraftingFilter.POCKET -> !recipe.requiresWorkbench
+    CraftingFilter.GEAR -> recipe.output.category in listOf(
+        ItemCategory.SWORD, ItemCategory.PICKAXE, ItemCategory.RANGED, ItemCategory.ARMOR, ItemCategory.FOOD
+    )
+    CraftingFilter.BLOCKS_KEYS -> recipe.output.category == ItemCategory.BLOCK ||
+        recipe.output.category == ItemCategory.KEY ||
+        recipe.output.category == ItemCategory.MATERIAL
+}
+
+private fun recipeGridSlots(recipe: CraftingRecipe): List<GameItem?> {
+    val grid = MutableList<GameItem?>(9) { null }
+    val ing = recipe.ingredients
+    fun fill(vararg pairs: Pair<Int, GameItem>) {
+        pairs.forEach { (idx, item) -> if (idx in 0..8) grid[idx] = item }
+    }
+    when {
+        recipe.id == "planks" -> fill(4 to ing[0].item)
+        recipe.id == "sticks" -> fill(1 to ing[0].item, 4 to ing[0].item)
+        recipe.id == "workbench" -> fill(0 to ing[0].item, 1 to ing[0].item, 3 to ing[0].item, 4 to ing[0].item)
+        recipe.id == "torch" -> fill(1 to ItemRegistry.COAL, 4 to ItemRegistry.STICK)
+        recipe.id == "ladder" -> fill(
+            0 to ItemRegistry.STICK, 2 to ItemRegistry.STICK,
+            3 to ItemRegistry.STICK, 4 to ItemRegistry.STICK, 5 to ItemRegistry.STICK,
+            6 to ItemRegistry.STICK, 8 to ItemRegistry.STICK
+        )
+        recipe.id == "furnace" || recipe.id == "chest" -> {
+            val mat = ing[0].item
+            for (i in 0..8) if (i != 4) grid[i] = mat
+        }
+        recipe.id.endsWith("_pick") -> {
+            val head = ing[0].item
+            fill(0 to head, 1 to head, 2 to head, 4 to ItemRegistry.STICK, 7 to ItemRegistry.STICK)
+        }
+        recipe.id == "crystal_sword" -> fill(
+            1 to ItemRegistry.AETHER_CRYSTAL,
+            4 to ItemRegistry.DIAMOND,
+            7 to ItemRegistry.STICK
+        )
+        recipe.id.endsWith("_sword") -> {
+            val blade = ing[0].item
+            fill(1 to blade, 4 to blade, 7 to ItemRegistry.STICK)
+        }
+        recipe.id.endsWith("_armor") -> {
+            val mat = ing[0].item
+            fill(0 to mat, 2 to mat, 3 to mat, 4 to mat, 5 to mat, 6 to mat, 7 to mat, 8 to mat)
+        }
+        recipe.id == "nature_bow" -> fill(
+            1 to ItemRegistry.WOOD_LOG, 2 to ItemRegistry.STICK,
+            3 to ItemRegistry.WOOD_LOG, 4 to ItemRegistry.AETHER_CRYSTAL, 5 to ItemRegistry.STICK,
+            7 to ItemRegistry.WOOD_LOG, 8 to ItemRegistry.STICK
+        )
+        recipe.id == "golden_apple" -> fill(
+            1 to ItemRegistry.GOLD_INGOT, 3 to ItemRegistry.GOLD_INGOT,
+            4 to ItemRegistry.APPLE, 5 to ItemRegistry.GOLD_INGOT, 7 to ItemRegistry.GOLD_INGOT
+        )
+        recipe.id == "bricks_craft" || recipe.id == "glass_craft" -> {
+            val m = ing[0].item
+            fill(0 to m, 1 to m, 3 to m, 4 to m, 7 to ItemRegistry.COAL)
+        }
+        recipe.id.startsWith("key_") -> {
+            val a = ing[0].item
+            val b = ing.getOrNull(1)?.item ?: a
+            fill(1 to a, 3 to b, 4 to a, 5 to b, 7 to b)
+        }
+        else -> {
+            var pos = 0
+            ing.forEach { slot ->
+                if (pos < 9) grid[pos++] = slot.item
+            }
+        }
+    }
+    return grid
 }
 
 @Composable
 private fun CraftingModalContent(hud: HudState, sim: GameSimulation) {
+    var activeFilter by remember { mutableStateOf(CraftingFilter.ALL) }
+    val filteredRecipes = remember(activeFilter) {
+        CraftingSystem.craftingRecipes.filter { recipeMatchesFilter(it, activeFilter) }
+    }
+    var selectedRecipeId by remember {
+        mutableStateOf(CraftingSystem.craftingRecipes.firstOrNull()?.id ?: "planks")
+    }
+    val selectedRecipe = filteredRecipes.firstOrNull { it.id == selectedRecipeId }
+        ?: filteredRecipes.firstOrNull()
+        ?: CraftingSystem.craftingRecipes.first()
+    val workbenchReady = hud.gameMode == GameMode.CREATIVE || hud.hasNearbyWorkbench
+
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Crafting Table Status Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (workbenchReady) Color(0xFF0E2920) else Color(0xFF281D0F))
+                .border(
+                    1.dp,
+                    if (workbenchReady) VoxelEmerald else VoxelAmber,
+                    RoundedCornerShape(10.dp)
+                )
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF0F172A)),
+                contentAlignment = Alignment.Center
+            ) {
+                VoxelItemIcon(item = ItemRegistry.CRAFTING_TABLE, modifier = Modifier.size(30.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (workbenchReady) "3×3 CRAFTING TABLE ACTIVE" else "2×2 POCKET CRAFTING",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (workbenchReady) VoxelEmerald else VoxelAmber,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (workbenchReady) {
+                        "Full 3×3 workbench recipes unlocked for tools, armor, bows & keys."
+                    } else {
+                        "Place & tap a Crafting Table nearby to unlock 3×3 recipes."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFE2E8F0)
+                )
+            }
+        }
+
+        // Category Filter Strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            CraftingFilter.entries.forEach { filter ->
+                FilterChip(
+                    selected = activeFilter == filter,
+                    onClick = { activeFilter = filter },
+                    label = { Text(filter.label, style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.testTag("craft_filter_${filter.name.lowercase()}")
+                )
+            }
+        }
+
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val isWide = maxWidth >= 560.dp
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CraftingTableGridPanel(
+                        recipe = selectedRecipe,
+                        hud = hud,
+                        workbenchReady = workbenchReady,
+                        onCraft = { sim.craftRecipe(selectedRecipe) },
+                        modifier = Modifier.width(236.dp).fillMaxHeight()
+                    )
+                    CraftingRecipeList(
+                        recipes = filteredRecipes,
+                        selectedId = selectedRecipe.id,
+                        hud = hud,
+                        workbenchReady = workbenchReady,
+                        onSelect = { selectedRecipeId = it.id },
+                        onCraft = { sim.craftRecipe(it) },
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompactCraftingTableGrid(
+                        recipe = selectedRecipe,
+                        hud = hud,
+                        workbenchReady = workbenchReady,
+                        onCraft = { sim.craftRecipe(selectedRecipe) }
+                    )
+                    CraftingRecipeList(
+                        recipes = filteredRecipes,
+                        selectedId = selectedRecipe.id,
+                        hud = hud,
+                        workbenchReady = workbenchReady,
+                        onSelect = { selectedRecipeId = it.id },
+                        onCraft = { sim.craftRecipe(it) },
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CraftingTableGridPanel(
+    recipe: CraftingRecipe,
+    hud: HudState,
+    workbenchReady: Boolean,
+    onCraft: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val gridItems = remember(recipe.id) { recipeGridSlots(recipe) }
+    val needsTable = recipe.requiresWorkbench && !workbenchReady && hud.gameMode == GameMode.SURVIVAL
+    val hasMats = hud.gameMode == GameMode.CREATIVE || CraftingSystem.canCraft(recipe, hud.inventory)
+    val canCraft = !needsTable && hasMats
+
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = SlateSurfaceElevated),
+        border = BorderStroke(1.5.dp, if (canCraft) VoxelEmerald else SlateBorder)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(10.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = if (recipe.requiresWorkbench) "3×3 TABLE BLUEPRINT" else "2×2 POCKET BLUEPRINT",
+                style = MaterialTheme.typography.labelLarge,
+                color = VoxelAmber,
+                fontWeight = FontWeight.Bold
+            )
+
+            // 3x3 Grid Matrix
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF0A101C))
+                    .border(1.dp, SlateBorder, RoundedCornerShape(8.dp))
+                    .padding(6.dp)
+                    .testTag("crafting_3x3_grid")
+            ) {
+                for (row in 0 until 3) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (col in 0 until 3) {
+                            val idx = row * 3 + col
+                            val cellItem = gridItems[idx]
+                            val pocketHighlight = !recipe.requiresWorkbench && row < 2 && col < 2
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (pocketHighlight) Color(0xFF1A2536) else Color(0xFF111827))
+                                    .border(
+                                        1.dp,
+                                        if (cellItem != null) Color(cellItem.rarity.colorHex).copy(alpha = 0.65f) else SlateBorder,
+                                        RoundedCornerShape(6.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (cellItem != null) {
+                                    VoxelItemIcon(item = cellItem, modifier = Modifier.size(30.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Output Preview
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(SlateSurface)
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF0F172A))
+                        .border(1.dp, Color(recipe.output.rarity.colorHex), RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VoxelItemIcon(item = recipe.output, modifier = Modifier.size(30.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${recipe.outputCount}x ${recipe.output.displayName}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(recipe.output.rarity.colorHex),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = itemStatsSummary(recipe.output),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Button(
+                onClick = onCraft,
+                enabled = canCraft,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (canCraft) VoxelEmerald else SlateBorder
+                ),
+                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("craft_selected_btn")
+            ) {
+                if (needsTable) {
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Place Table")
+                } else {
+                    Text(
+                        text = if (hasMats) "Craft ${recipe.outputCount}x" else "Missing Materials",
+                        color = if (canCraft) Color.Black else Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactCraftingTableGrid(
+    recipe: CraftingRecipe,
+    hud: HudState,
+    workbenchReady: Boolean,
+    onCraft: () -> Unit
+) {
+    val gridItems = remember(recipe.id) { recipeGridSlots(recipe) }
+    val needsTable = recipe.requiresWorkbench && !workbenchReady && hud.gameMode == GameMode.SURVIVAL
+    val hasMats = hud.gameMode == GameMode.CREATIVE || CraftingSystem.canCraft(recipe, hud.inventory)
+    val canCraft = !needsTable && hasMats
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(SlateSurfaceElevated)
+            .border(1.dp, if (canCraft) VoxelEmerald else SlateBorder, RoundedCornerShape(10.dp))
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFF0A101C))
+                .padding(4.dp)
+                .testTag("crafting_3x3_grid")
+        ) {
+            for (row in 0 until 3) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    for (col in 0 until 3) {
+                        val cell = gridItems[row * 3 + col]
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFF151E2E))
+                                .border(0.8.dp, SlateBorder, RoundedCornerShape(4.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (cell != null) {
+                                VoxelItemIcon(item = cell, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Text("→", color = VoxelAmber, fontWeight = FontWeight.Bold)
+
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                VoxelItemIcon(item = recipe.output, modifier = Modifier.size(26.dp))
+                Text(
+                    text = "${recipe.outputCount}x ${recipe.output.displayName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color(recipe.output.rarity.colorHex),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = recipe.ingredients.joinToString(" + ") { "${it.count} ${it.item.displayName}" },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Button(
+            onClick = onCraft,
+            enabled = canCraft,
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            modifier = Modifier.height(42.dp).testTag("craft_selected_btn")
+        ) {
+            Text(if (needsTable) "Table" else "Craft")
+        }
+    }
+}
+
+@Composable
+private fun CraftingRecipeList(
+    recipes: List<CraftingRecipe>,
+    selectedId: String,
+    hud: HudState,
+    workbenchReady: Boolean,
+    onSelect: (CraftingRecipe) -> Unit,
+    onCraft: (CraftingRecipe) -> Unit,
+    modifier: Modifier = Modifier
+) {
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxSize()
+        modifier = modifier
     ) {
-        items(CraftingSystem.craftingRecipes, key = { it.id }) { recipe ->
-            val canCraft = hud.gameMode == GameMode.CREATIVE || CraftingSystem.canCraft(recipe, hud.inventory)
+        items(recipes, key = { it.id }) { recipe ->
+            val needsTable = recipe.requiresWorkbench && !workbenchReady && hud.gameMode == GameMode.SURVIVAL
+            val hasMats = hud.gameMode == GameMode.CREATIVE || CraftingSystem.canCraft(recipe, hud.inventory)
+            val canCraft = !needsTable && hasMats
+            val isSelected = recipe.id == selectedId
             Card(
                 colors = CardDefaults.cardColors(containerColor = SlateSurfaceElevated),
-                border = BorderStroke(1.dp, if (canCraft) VoxelEmerald else SlateBorder)
+                border = BorderStroke(
+                    if (isSelected) 2.dp else 1.dp,
+                    when {
+                        isSelected -> VoxelAmber
+                        canCraft -> VoxelEmerald
+                        else -> SlateBorder
+                    }
+                ),
+                modifier = Modifier.clickable { onSelect(recipe) }
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Box(
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(44.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color(0xFF0F172A))
                                 .border(1.dp, Color(recipe.output.rarity.colorHex).copy(alpha = 0.65f), RoundedCornerShape(8.dp)),
@@ -691,16 +1176,31 @@ private fun CraftingModalContent(hud: HudState, sim: GameSimulation) {
                         ) {
                             VoxelItemIcon(
                                 item = recipe.output,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(34.dp)
                             )
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "${recipe.outputCount}x ${recipe.output.displayName}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color(recipe.output.rarity.colorHex)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "${recipe.outputCount}x ${recipe.output.displayName}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color(recipe.output.rarity.colorHex),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (recipe.requiresWorkbench) {
+                                    Text(
+                                        text = "3×3",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (workbenchReady) VoxelCyan else VoxelAmber,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFF0F172A))
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = recipe.ingredients.joinToString(" + ") {
                                     "${it.count} ${it.item.displayName} (${CraftingSystem.countItem(hud.inventory, it.item.id)})"
@@ -711,11 +1211,18 @@ private fun CraftingModalContent(hud: HudState, sim: GameSimulation) {
                         }
                     }
                     Button(
-                        onClick = { sim.craftRecipe(recipe) },
+                        onClick = {
+                            onSelect(recipe)
+                            onCraft(recipe)
+                        },
                         enabled = canCraft,
                         modifier = Modifier.height(48.dp).testTag("craft_${recipe.id}")
                     ) {
-                        Text("Craft")
+                        if (needsTable) {
+                            Icon(Icons.Default.Lock, contentDescription = "Requires Crafting Table", modifier = Modifier.size(16.dp))
+                        } else {
+                            Text("Craft")
+                        }
                     }
                 }
             }

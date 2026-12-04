@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.OpenInFull
@@ -121,6 +122,7 @@ import com.example.ui.theme.VoxelViolet
 import androidx.compose.ui.unit.Dp
 import kotlin.math.roundToInt
 
+import androidx.compose.material.icons.filled.Bolt
 private enum class HudSlotId(val label: String) {
     MENU("MENU"),
     MAP("MAP"),
@@ -129,6 +131,7 @@ private enum class HudSlotId(val label: String) {
     LIE("LIE"),
     CLIMB("CLIMB"),
     EMOTE("WAVE"),
+    SKILL("SKILL"),
     RUN("RUN"),
     JUMP("JUMP"),
     HIT("HIT"),
@@ -144,6 +147,7 @@ private fun HudLayoutConfig.getSlot(id: HudSlotId): HudPosition = when (id) {
     HudSlotId.LIE -> lie
     HudSlotId.CLIMB -> climb
     HudSlotId.EMOTE -> emote
+    HudSlotId.SKILL -> skill
     HudSlotId.RUN -> sprint
     HudSlotId.JUMP -> jumpFly
     HudSlotId.HIT -> mineHit
@@ -159,6 +163,7 @@ private fun HudLayoutConfig.withSlot(id: HudSlotId, pos: HudPosition): HudLayout
     HudSlotId.LIE -> copy(lie = pos.clamped())
     HudSlotId.CLIMB -> copy(climb = pos.clamped())
     HudSlotId.EMOTE -> copy(emote = pos.clamped())
+    HudSlotId.SKILL -> copy(skill = pos.clamped())
     HudSlotId.RUN -> copy(sprint = pos.clamped())
     HudSlotId.JUMP -> copy(jumpFly = pos.clamped())
     HudSlotId.HIT -> copy(mineHit = pos.clamped())
@@ -492,6 +497,16 @@ fun GameViewportScreen(
                     HudIconButton(Icons.Default.Backpack, "Inventory", VoxelEmerald, "hud_inv_btn", btnSize, iconSize) {
                         sim.setModal(ActiveModal.INVENTORY)
                     }
+                    HudIconButton(
+                        Icons.Default.Handyman,
+                        "Crafting Table",
+                        if (hud.hasNearbyWorkbench) VoxelAmber else Color(0xFFE2E8F0),
+                        "hud_craft_btn",
+                        btnSize,
+                        iconSize
+                    ) {
+                        sim.setModal(ActiveModal.CRAFTING)
+                    }
                     HudIconButton(Icons.Default.Settings, "Settings", VoxelAmber, "hud_settings_btn", btnSize, iconSize) {
                         sim.setModal(ActiveModal.SETTINGS)
                     }
@@ -796,6 +811,56 @@ fun GameViewportScreen(
                 }
             }
 
+            // 9b. Movable & Resizable Active Hero Skill Button
+            DraggableHudSlot(
+                position = draftLayout.skill,
+                isEditing = isEditingHud,
+                isSelected = selectedEditSlot == HudSlotId.SKILL,
+                label = "SKILL",
+                containerWidthPx = containerWidthPx,
+                containerHeightPx = containerHeightPx,
+                onSelect = { selectedEditSlot = HudSlotId.SKILL },
+                onUpdatePosition = { pos -> draftLayout = draftLayout.copy(skill = pos) },
+                onCommit = { onUpdateSettings { it.copy(hudLayout = draftLayout) } }
+            ) {
+                val skillScale = draftLayout.skill.scale
+                val activeSkill = hud.heroLoadout.skill
+                val onCooldown = hud.skillCooldownSec > 0.05f
+                val skillColor = Color(activeSkill.accentColorHex)
+                Surface(
+                    color = if (onCooldown) SlateSurface.copy(alpha = 0.78f) else skillColor.copy(alpha = 0.92f),
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        width = 1.8.dp,
+                        color = if (onCooldown) skillColor.copy(alpha = 0.6f) else Color.White
+                    ),
+                    modifier = Modifier
+                        .size(52.dp * skillScale)
+                        .clip(CircleShape)
+                        .clickable { sim.triggerActiveSkill() }
+                        .testTag("ctrl_skill")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bolt,
+                            contentDescription = "Use Hero Skill ${activeSkill.displayName}",
+                            tint = if (onCooldown) skillColor else Color(0xFF090F1A),
+                            modifier = Modifier.size(18.dp * skillScale)
+                        )
+                        Text(
+                            text = if (onCooldown) "${hud.skillCooldownSec.roundToInt()}s" else activeSkill.shortLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (onCooldown) Color.White else Color(0xFF090F1A),
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
             // 10. Movable & Resizable Bottom-Center HP/Hunger + 9-Slot Hotbar
             DraggableHudSlot(
                 position = draftLayout.hotbar,
@@ -813,7 +878,7 @@ fun GameViewportScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (hud.gameMode == GameMode.SURVIVAL) {
+                    if (hud.gameMode != GameMode.CREATIVE) {
                         Row(
                             modifier = Modifier.width((if (isNarrow) 260.dp else 330.dp) * hotbarScale),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1103,26 +1168,50 @@ private fun TacticalCrestStatusCard(hud: HudState) {
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "${hud.defeatedBossIds.size}/7",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = VoxelCyan,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "BOSSES",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF94A3B8)
-                    )
-                    Text(
-                        text = "• ${(hud.armorDefense * 100).roundToInt()}% DEF",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = VoxelEmerald
-                    )
+                if (hud.gameMode == GameMode.ZOMBIES) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "WAVE ${hud.zombieWave}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = VoxelCrimson,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${hud.zombiesRemainingInWave} LEFT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF94A3B8)
+                        )
+                        Text(
+                            text = "• ${hud.zombieKills} KILLS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VoxelAmber
+                        )
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "${hud.defeatedBossIds.size}/7",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = VoxelCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "BOSSES",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF94A3B8)
+                        )
+                        Text(
+                            text = "• ${(hud.armorDefense * 100).roundToInt()}% DEF",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VoxelEmerald
+                        )
+                    }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1152,6 +1241,14 @@ private fun TacticalCrestStatusCard(hud: HudState) {
                             text = "• $stateLabel",
                             style = MaterialTheme.typography.labelSmall,
                             color = VoxelCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (hud.vitalityBuffSec > 0.5f) {
+                        Text(
+                            text = "• SURGE ${hud.vitalityBuffSec.roundToInt()}s",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VoxelEmerald,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -1210,9 +1307,13 @@ private fun TacticalMinimapCard(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = (hud.currentDungeon?.displayName ?: hud.currentBiome.displayName).uppercase(),
+                    text = if (hud.gameMode == GameMode.ZOMBIES) {
+                        "ARENA (${hud.arenaRadius * 2}×${hud.arenaRadius * 2})"
+                    } else {
+                        (hud.currentDungeon?.displayName ?: hud.currentBiome.displayName).uppercase()
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (hud.currentDungeon != null) VoxelAmber else Color.White,
+                    color = if (hud.gameMode == GameMode.ZOMBIES) VoxelCrimson else if (hud.currentDungeon != null) VoxelAmber else Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

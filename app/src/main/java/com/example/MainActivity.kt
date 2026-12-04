@@ -43,6 +43,9 @@ class MainActivity : ComponentActivity() {
                             settings = settings,
                             onCreateWorld = vm::createAndLaunchWorld,
                             onLaunchWorld = vm::launchWorld,
+                            onCreatePrebuiltMap = vm::createAndLaunchPrebuiltMap,
+                            onOpenMapSession = vm::openMapSession,
+                            onSaveMapSession = vm::saveMapSession,
                             onDeleteWorld = vm::deleteWorld,
                             onUpdateSettings = vm::updateSettings
                         )

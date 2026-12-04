@@ -8,7 +8,9 @@ import com.example.game.CreatureEntity
 import com.example.game.DroppedItemEntity
 import com.example.game.HeroAnimState
 import com.example.game.ItemCategory
+import com.example.game.ProjectileEntity
 import com.example.game.RemotePlayerAvatar
+import com.example.world.BlockType
 import com.example.world.ChunkCoord
 import com.example.world.RaycastHit
 import com.example.world.WorldManager
@@ -43,11 +45,18 @@ class VoxelGLRenderer(
         val heldItemColorHex: Long = 0xFF22D3EEL,
         val heldIsWeaponOrTool: Boolean = true,
         val heldItemCategory: ItemCategory = ItemCategory.SWORD,
+        val heldItemId: String? = null,
+        val heldBlock: BlockType? = null,
         val armorColorHex: Long = 0xFF475569L,
         val armorAccentHex: Long = 0xFF38BDF8L,
+        val armorTrimHex: Long = 0xFFF59E0BL,
+        val equippedArmorId: String? = null,
+        val capeStyleId: String = "knight",
+        val heldLightBoost: Float = 0f,
         val heroAnim: HeroAnimState = HeroAnimState(),
         val targetHit: RaycastHit? = null,
         val creatures: List<CreatureEntity> = emptyList(),
+        val projectiles: List<ProjectileEntity> = emptyList(),
         val drops: List<DroppedItemEntity> = emptyList(),
         val remotePlayers: List<RemotePlayerAvatar> = emptyList(),
         val fogDistance: Float = 56f
@@ -171,7 +180,7 @@ class VoxelGLRenderer(
         // Dynamic sky color & sunlight from timeOfDay (0..1)
         val sunAngle = snap.timeOfDay * Math.PI.toFloat() * 2f
         val sunHeight = sin(sunAngle).coerceIn(-1f, 1f)
-        val sunLevel = ((sunHeight + 0.35f) / 1.35f).coerceIn(0.22f, 1.0f)
+        val sunLevel = (((sunHeight + 0.35f) / 1.35f) + snap.heldLightBoost).coerceIn(0.22f, 1.0f)
 
         var skyR = 0.05f + 0.42f * sunLevel
         var skyG = 0.08f + 0.62f * sunLevel
@@ -228,9 +237,10 @@ class VoxelGLRenderer(
             drawWorldChunks(world, snap, sunLevel, skyR, skyG, skyB)
         }
 
-        // Draw creatures, bosses, drops, remote players, and player 3D character / held arm
+        // Draw creatures, bosses, projectiles, drops, remote players, and player 3D character / held arm
         entityRenderer.beginPass(skyR, skyG, skyB, snap.fogDistance)
         snap.creatures.forEach { entityRenderer.drawCreature(vpMatrix, it, sunLevel) }
+        snap.projectiles.forEach { entityRenderer.drawProjectile(vpMatrix, it) }
         snap.drops.forEach { entityRenderer.drawDroppedItem(vpMatrix, it, sunLevel) }
         snap.remotePlayers.forEach { entityRenderer.drawRemotePlayer(vpMatrix, it, sunLevel) }
         if (snap.isThirdPerson) {
@@ -248,7 +258,12 @@ class VoxelGLRenderer(
                 weaponColor = snap.heldItemColorHex,
                 lightLevel = sunLevel,
                 hero = snap.heroAnim,
-                heldCategory = snap.heldItemCategory
+                heldCategory = snap.heldItemCategory,
+                heldItemId = snap.heldItemId,
+                heldBlock = snap.heldBlock,
+                equippedArmorId = snap.equippedArmorId,
+                trimColor = snap.armorTrimHex,
+                capeStyleId = snap.capeStyleId
             )
         } else {
             entityRenderer.drawFirstPersonHeld(
@@ -260,6 +275,8 @@ class VoxelGLRenderer(
                 lightLevel = sunLevel,
                 hero = snap.heroAnim,
                 heldCategory = snap.heldItemCategory,
+                heldItemId = snap.heldItemId,
+                heldBlock = snap.heldBlock,
                 armorColor = snap.armorColorHex
             )
         }

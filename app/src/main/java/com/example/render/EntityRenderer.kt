@@ -6,12 +6,16 @@ import com.example.game.CreatureEntity
 import com.example.game.CreatureKind
 import com.example.game.DroppedItemEntity
 import com.example.game.ItemCategory
+import com.example.game.ProjectileEntity
 import com.example.game.RemotePlayerAvatar
+import com.example.world.BlockType
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 class EntityRenderer {
     private var program = 0
@@ -103,8 +107,20 @@ class EntityRenderer {
 
     fun drawCreature(vpMatrix: FloatArray, e: CreatureEntity, lightLevel: Float) {
         val hitFlash = e.hitFlash > 0f
-        val bodyColor = if (hitFlash) 0xFFFF5555L else e.kind.bodyColorHex
-        val accentColor = if (hitFlash) 0xFFFFFFFFL else e.kind.accentColorHex
+        val burning = e.burnTimer > 0f
+        val chilled = e.chillTimer > 0f
+        val bodyColor = when {
+            hitFlash -> 0xFFFF5555L
+            burning && ((e.animPhase * 3f).toInt() % 2 == 0) -> 0xFFF97316L
+            chilled -> 0xFF7DD3FCL
+            else -> e.kind.bodyColorHex
+        }
+        val accentColor = when {
+            hitFlash -> 0xFFFFFFFFL
+            burning -> 0xFFFDE047L
+            chilled -> 0xFFE0F2FEL
+            else -> e.kind.accentColorHex
+        }
         val moving = (e.vx * e.vx + e.vz * e.vz) > 0.04f
         val walkSwing = if (moving) sin(e.animPhase) * 28f else sin(e.animPhase * 0.45f) * 3f
         val hopOffset = if (moving) kotlin.math.abs(sin(e.animPhase)) * 0.07f * e.kind.scale else 0f
@@ -146,18 +162,25 @@ class EntityRenderer {
                     drawLeg(vpMatrix, e.x, cy + 0.15f, e.z, e.yaw, 0.45f, zOff, 0.34f, 0.08f, -ang, bodyColor, lightLevel)
                 }
             }
-            CreatureKind.ZOMBIE, CreatureKind.SKELETON, CreatureKind.MAGMA_IMP,
+            CreatureKind.ZOMBIE, CreatureKind.ZOMBIE_RUNNER, CreatureKind.ZOMBIE_BRUTE,
+            CreatureKind.SKELETON, CreatureKind.MAGMA_IMP,
             CreatureKind.FROST_WRAITH, CreatureKind.DROWNED_WARRIOR -> {
                 val s = e.kind.scale
                 val cy = e.y + hopOffset + breathOffset
                 drawPart(vpMatrix, e.x, cy + 1.05f * s, e.z, e.yaw, 0f, attackLunge, 0.52f * s, 0.72f * s, 0.3f * s, bodyColor, lightLevel)
                 drawPart(vpMatrix, e.x, cy + 1.62f * s, e.z, e.yaw, 0f, attackLunge, 0.42f * s, 0.42f * s, 0.42f * s, accentColor, lightLevel)
+                if (e.kind == CreatureKind.ZOMBIE_BRUTE) {
+                    drawPart(vpMatrix, e.x, cy + 1.35f * s, e.z, e.yaw, -0.36f * s, 0f, 0.28f * s, 0.24f * s, 0.34f * s, accentColor, lightLevel)
+                    drawPart(vpMatrix, e.x, cy + 1.35f * s, e.z, e.yaw, 0.36f * s, 0f, 0.28f * s, 0.24f * s, 0.34f * s, accentColor, lightLevel)
+                }
                 drawLeg(vpMatrix, e.x, e.y + hopOffset * 0.4f, e.z, e.yaw, -0.14f * s, 0f, 0.7f * s, 0.2f * s, walkSwing, bodyColor, lightLevel)
                 drawLeg(vpMatrix, e.x, e.y + hopOffset * 0.4f, e.z, e.yaw, 0.14f * s, 0f, 0.7f * s, 0.2f * s, -walkSwing, bodyColor, lightLevel)
                 val armSway = sin(e.animPhase * 0.8f) * 0.08f * s
                 drawPart(vpMatrix, e.x, cy + 1.25f * s + armSway, e.z, e.yaw, -0.38f * s, 0.25f * s + attackLunge, 0.18f * s, 0.18f * s, 0.6f * s, accentColor, lightLevel)
                 drawPart(vpMatrix, e.x, cy + 1.25f * s - armSway, e.z, e.yaw, 0.38f * s, 0.25f * s + attackLunge, 0.18f * s, 0.18f * s, 0.6f * s, accentColor, lightLevel)
             }
+            CreatureKind.BOSS_ZOMBIE_BUTCHER -> drawZombieButcher(vpMatrix, e, bodyColor, accentColor, walkSwing, lightLevel)
+            CreatureKind.BOSS_PLAGUE_TYRANT -> drawPlagueTyrant(vpMatrix, e, bodyColor, accentColor, walkSwing, lightLevel)
             CreatureKind.BOSS_ANCIENT_GUARDIAN -> drawAncientGuardian(vpMatrix, e, bodyColor, accentColor, walkSwing, lightLevel)
             CreatureKind.BOSS_INFERNO_DRAGON -> drawInfernoDragon(vpMatrix, e, bodyColor, accentColor, lightLevel)
             CreatureKind.BOSS_FROST_KING -> drawFrostKing(vpMatrix, e, bodyColor, accentColor, walkSwing, lightLevel)
@@ -165,6 +188,42 @@ class EntityRenderer {
             CreatureKind.BOSS_KRAKEN -> drawKraken(vpMatrix, e, bodyColor, accentColor, lightLevel)
             CreatureKind.BOSS_JUNGLE_TITAN -> drawJungleTitan(vpMatrix, e, bodyColor, accentColor, walkSwing, lightLevel)
             CreatureKind.BOSS_VOID_OVERLORD -> drawVoidOverlord(vpMatrix, e, bodyColor, accentColor, lightLevel)
+        }
+    }
+
+    private fun drawZombieButcher(vp: FloatArray, e: CreatureEntity, body: Long, accent: Long, swing: Float, light: Float) {
+        val cy = e.y + sin(e.animPhase * 0.6f) * 0.04f
+        drawPart(vp, e.x, cy + 1.55f, e.z, e.yaw, 0f, 0f, 1.15f, 1.35f, 0.72f, body, light)
+        drawPart(vp, e.x, cy + 1.50f, e.z, e.yaw, 0f, 0.38f, 0.80f, 0.95f, 0.10f, accent, light)
+        drawPart(vp, e.x, cy + 2.55f, e.z, e.yaw, 0f, 0.05f, 0.72f, 0.72f, 0.72f, 0xFF4ADE80L, light)
+        drawPart(vp, e.x, cy + 2.62f, e.z, e.yaw, -0.18f, 0.42f, 0.14f, 0.12f, 0.08f, accent, 1.0f)
+        drawPart(vp, e.x, cy + 2.62f, e.z, e.yaw, 0.18f, 0.42f, 0.14f, 0.12f, 0.08f, accent, 1.0f)
+        // Heavy cleaver blade
+        drawPart(vp, e.x, cy + 1.55f, e.z, e.yaw, 0.80f, 0.45f, 0.16f, 0.20f, 0.85f, 0xFFE2E8F0L, 1.0f)
+        drawPart(vp, e.x, cy + 1.55f, e.z, e.yaw, 0.80f, 0.92f, 0.10f, 0.48f, 0.52f, 0xFFCBD5E1L, 1.0f)
+        drawPart(vp, e.x, cy + 1.55f, e.z, e.yaw, -0.78f, 0.32f, 0.34f, 0.34f, 0.78f, body, light)
+        drawLeg(vp, e.x, e.y, e.z, e.yaw, -0.32f, 0f, 0.95f, 0.36f, swing * 0.6f, 0xFF1E293BL, light)
+        drawLeg(vp, e.x, e.y, e.z, e.yaw, 0.32f, 0f, 0.95f, 0.36f, -swing * 0.6f, 0xFF1E293BL, light)
+    }
+
+    private fun drawPlagueTyrant(vp: FloatArray, e: CreatureEntity, body: Long, accent: Long, swing: Float, light: Float) {
+        val hover = sin(e.animPhase * 1.3f) * 0.12f
+        drawPart(vp, e.x, e.y + 1.75f + hover, e.z, e.yaw, 0f, 0f, 1.25f, 1.55f, 0.85f, body, light)
+        drawPart(vp, e.x, e.y + 2.90f + hover, e.z, e.yaw, 0f, 0f, 0.78f, 0.78f, 0.78f, 0xFF22C55EL, light)
+        // Crown & Glowing Plague Eyes
+        drawPart(vp, e.x, e.y + 3.42f + hover, e.z, e.yaw, -0.26f, 0f, 0.16f, 0.42f, 0.16f, accent, 1.0f)
+        drawPart(vp, e.x, e.y + 3.55f + hover, e.z, e.yaw, 0f, 0f, 0.18f, 0.56f, 0.18f, accent, 1.0f)
+        drawPart(vp, e.x, e.y + 3.42f + hover, e.z, e.yaw, 0.26f, 0f, 0.16f, 0.42f, 0.16f, accent, 1.0f)
+        drawPart(vp, e.x, e.y + 2.95f + hover, e.z, e.yaw, -0.18f, 0.41f, 0.16f, 0.12f, 0.08f, accent, 1.0f)
+        drawPart(vp, e.x, e.y + 2.95f + hover, e.z, e.yaw, 0.18f, 0.41f, 0.16f, 0.12f, 0.08f, accent, 1.0f)
+        // Shoulder spikes & claws
+        drawPart(vp, e.x, e.y + 2.30f + hover, e.z, e.yaw, -0.88f, 0f, 0.52f, 0.45f, 0.52f, accent, 1.0f)
+        drawPart(vp, e.x, e.y + 2.30f + hover, e.z, e.yaw, 0.88f, 0f, 0.52f, 0.45f, 0.52f, accent, 1.0f)
+        drawLeg(vp, e.x, e.y, e.z, e.yaw, -0.36f, 0f, 1.05f, 0.40f, swing * 0.55f, body, light)
+        drawLeg(vp, e.x, e.y, e.z, e.yaw, 0.36f, 0f, 1.05f, 0.40f, -swing * 0.55f, body, light)
+        for (i in 0..2) {
+            val a = e.animPhase * 1.9f + i * 2.094f
+            drawPart(vp, e.x + cos(a) * 1.55f, e.y + 1.9f + hover, e.z + sin(a) * 1.55f, e.animPhase * 70f, 0f, 0f, 0.28f, 0.28f, 0.28f, accent, 1.0f)
         }
     }
 
@@ -260,13 +319,52 @@ class EntityRenderer {
         }
     }
 
+    fun drawProjectile(vp: FloatArray, p: ProjectileEntity) {
+        val yaw = -Math.toDegrees(atan2(p.vx.toDouble(), p.vz.toDouble())).toFloat()
+        val horiz = sqrt(p.vx * p.vx + p.vz * p.vz).coerceAtLeast(0.01f)
+        val pitch = Math.toDegrees(atan2(p.vy.toDouble(), horiz.toDouble())).toFloat()
+
+        Matrix.setIdentityM(tempMatrix, 0)
+        Matrix.translateM(tempMatrix, 0, p.x, p.y, p.z)
+        Matrix.rotateM(tempMatrix, 0, yaw, 0f, 1f, 0f)
+        Matrix.rotateM(tempMatrix, 0, -pitch, 1f, 0f, 0f)
+        val projMtx = tempMatrix.clone()
+
+        when (p.itemId) {
+            "shadow_staff" -> {
+                drawMatrixBox(vp, projMtx, 0f, 0f, 0f, 0.28f, 0.28f, 0.28f, p.age * 160f, p.age * 110f, p.colorHex, 1.0f)
+                drawMatrixBox(vp, projMtx, 0f, 0f, 0f, 0.14f, 0.14f, 0.14f, 0f, 0f, 0xFFFFFFFFL, 1.0f)
+                drawMatrixBox(vp, projMtx, 0f, 0f, -0.26f, 0.12f, 0.12f, 0.30f, 0f, 0f, 0xFFA855F7L, 1.0f)
+            }
+            "trident_deep" -> {
+                drawMatrixBox(vp, projMtx, 0f, 0f, 0f, 0.14f, 0.14f, 0.72f, 0f, 0f, 0xFF2DD4BFL, 1.0f)
+                drawMatrixBox(vp, projMtx, 0f, 0f, 0.34f, 0.34f, 0.08f, 0.18f, 0f, 0f, 0xFFE0F2FEL, 1.0f)
+            }
+            else -> {
+                // Nature Bow Arrow
+                drawMatrixBox(vp, projMtx, 0f, 0f, 0f, 0.06f, 0.06f, 0.56f, 0f, 0f, 0xFFB6834CL, 1.0f)
+                drawMatrixBox(vp, projMtx, 0f, 0f, 0.30f, 0.12f, 0.12f, 0.16f, 0f, 0f, p.colorHex, 1.0f)
+                drawMatrixBox(vp, projMtx, 0f, 0f, -0.26f, 0.16f, 0.05f, 0.14f, 0f, 0f, 0xFFF8FAFC, 1.0f)
+            }
+        }
+    }
+
     fun drawDroppedItem(vp: FloatArray, drop: DroppedItemEntity, lightLevel: Float) {
         val bob = sin(drop.age * 3.2f) * 0.08f
-        drawPart(
-            vp, drop.x, drop.y + 0.22f + bob, drop.z,
-            drop.spin, 0f, 0f,
-            0.28f, 0.28f, 0.28f,
-            drop.item.tintHex, lightLevel
+        val lit = lightLevel.coerceIn(0.65f, 1.0f)
+        Matrix.setIdentityM(tempMatrix, 0)
+        Matrix.translateM(tempMatrix, 0, drop.x, drop.y + 0.30f + bob, drop.z)
+        Matrix.rotateM(tempMatrix, 0, drop.spin, 0f, 1f, 0f)
+        val dropMtx = tempMatrix.clone()
+        drawDetailedItem3D(
+            vp = vp,
+            anchorMtx = dropMtx,
+            itemId = drop.item.id,
+            category = drop.item.category,
+            placeBlock = drop.item.placeBlock,
+            itemColor = drop.item.tintHex,
+            lightLevel = lit,
+            scale = 0.50f
         )
     }
 
@@ -325,7 +423,12 @@ class EntityRenderer {
         weaponColor: Long = 0xFF22D3EEL,
         lightLevel: Float = 1.0f,
         hero: com.example.game.HeroAnimState = com.example.game.HeroAnimState(),
-        heldCategory: ItemCategory = ItemCategory.SWORD
+        heldCategory: ItemCategory = ItemCategory.SWORD,
+        heldItemId: String? = null,
+        heldBlock: BlockType? = null,
+        equippedArmorId: String? = null,
+        trimColor: Long = 0xFFF59E0BL,
+        capeStyleId: String = "knight"
     ) {
         val lit = lightLevel.coerceIn(0.56f, 1.0f)
         val sprintWeight = if (hero.isSprinting) (walkAmount - 0.6f).coerceIn(0f, 1f) else 0f
@@ -349,7 +452,7 @@ class EntityRenderer {
         val hitFlash = hurt > 0.35f
         val effArmor = if (hitFlash) 0xFFEF4444L else armorColor
         val darkSteel = if (hitFlash) 0xFF991B1BL else 0xFF334155L
-        val trimGold = 0xFFF59E0BL
+        val trimGold = trimColor
         val bootColor = 0xFF1E293BL
         val lightLevel = lit
 
@@ -425,13 +528,38 @@ class EntityRenderer {
         drawMatrixBox(vp, torsoMatrix, 0.35f, 0.66f, 0f, 0.24f, 0.18f, 0.32f, 0f, 8f, darkSteel, lightLevel)
         drawMatrixBox(vp, torsoMatrix, -0.37f, 0.71f, 0.02f, 0.18f, 0.05f, 0.24f, 0f, -8f, accentColor, 1.0f)
         drawMatrixBox(vp, torsoMatrix, 0.37f, 0.71f, 0.02f, 0.18f, 0.05f, 0.24f, 0f, 8f, accentColor, 1.0f)
+        if (equippedArmorId == "void_armor" || equippedArmorId == "flame_armor" || equippedArmorId == "guardian_armor") {
+            drawMatrixBox(vp, torsoMatrix, -0.46f, 0.76f, 0f, 0.09f, 0.18f, 0.22f, 0f, -24f, accentColor, 1.0f)
+            drawMatrixBox(vp, torsoMatrix, 0.46f, 0.76f, 0f, 0.09f, 0.18f, 0.22f, 0f, 24f, accentColor, 1.0f)
+        }
 
-        // 4. Flowing Cape on Back
+        // 4. Customizable Flowing Cape / Winged Mantle on Back
         val capeWave = 10f + sin(animTime * 2.8f) * 6f + walkAmount * 18f + airBlend * 32f + flyBlend * 38f - pBlend * 6f
-        drawMatrixBox(vp, torsoMatrix, 0f, 0.33f, -0.22f, 0.44f, 0.78f, 0.05f, capeWave, 0f, darkSteel, lightLevel)
-        drawMatrixBox(vp, torsoMatrix, 0f, 0.02f, -0.28f, 0.40f, 0.12f, 0.055f, capeWave, 0f, accentColor, 0.95f)
+        when (capeStyleId) {
+            "none" -> {}
+            "winged" -> {
+                val wingFlap = 12f + sin(animTime * 3.8f) * 8f + airBlend * 18f + flyBlend * 22f
+                drawMatrixBox(vp, torsoMatrix, -0.36f, 0.44f, -0.24f, 0.56f, 0.70f, 0.05f, capeWave * 0.6f, -wingFlap, darkSteel, lightLevel)
+                drawMatrixBox(vp, torsoMatrix, 0.36f, 0.44f, -0.24f, 0.56f, 0.70f, 0.05f, capeWave * 0.6f, wingFlap, darkSteel, lightLevel)
+                drawMatrixBox(vp, torsoMatrix, -0.44f, 0.50f, -0.27f, 0.44f, 0.16f, 0.06f, capeWave * 0.6f, -wingFlap, accentColor, 1.0f)
+                drawMatrixBox(vp, torsoMatrix, 0.44f, 0.50f, -0.27f, 0.44f, 0.16f, 0.06f, capeWave * 0.6f, wingFlap, accentColor, 1.0f)
+            }
+            "royal" -> {
+                drawMatrixBox(vp, torsoMatrix, 0f, 0.33f, -0.22f, 0.54f, 0.84f, 0.05f, capeWave, 0f, effArmor, lightLevel)
+                drawMatrixBox(vp, torsoMatrix, 0f, -0.02f, -0.29f, 0.50f, 0.14f, 0.06f, capeWave, 0f, trimGold, 1.0f)
+                drawMatrixBox(vp, torsoMatrix, 0f, 0.58f, -0.21f, 0.62f, 0.14f, 0.10f, 4f, 0f, trimGold, 1.0f)
+            }
+            "shadow" -> {
+                drawMatrixBox(vp, torsoMatrix, 0f, 0.35f, -0.22f, 0.36f, 0.74f, 0.045f, capeWave * 1.1f, 0f, 0xFF1E1B2EL, lightLevel)
+                drawMatrixBox(vp, torsoMatrix, 0f, 0.04f, -0.27f, 0.24f, 0.16f, 0.05f, capeWave * 1.1f, 0f, accentColor, 1.0f)
+            }
+            else -> {
+                drawMatrixBox(vp, torsoMatrix, 0f, 0.33f, -0.22f, 0.44f, 0.78f, 0.05f, capeWave, 0f, darkSteel, lightLevel)
+                drawMatrixBox(vp, torsoMatrix, 0f, 0.02f, -0.28f, 0.40f, 0.12f, 0.055f, capeWave, 0f, accentColor, 0.95f)
+            }
+        }
 
-        // 5. Head + Helmet + Glowing Visor + Crest (counter-pitch when crouching/lying/swimming so hero looks forward)
+        // 5. Head + Helmet + Glowing Visor + Crest / Frozen Crown
         val headCounterPitch = -(18f * cBlend + 62f * pBlend + 46f * swBlend)
         Matrix.setIdentityM(tempMatrix, 0)
         Matrix.translateM(tempMatrix, 0, 0f, 0.74f, 0f)
@@ -441,8 +569,15 @@ class EntityRenderer {
 
         drawMatrixBox(vp, headMatrix, 0f, 0.20f, 0f, 0.44f, 0.44f, 0.44f, 0f, 0f, darkSteel, lightLevel)
         drawMatrixBox(vp, headMatrix, 0f, 0.21f, 0.21f, 0.34f, 0.11f, 0.05f, 0f, 0f, accentColor, 1.0f)
-        drawMatrixBox(vp, headMatrix, 0f, 0.41f, 0.02f, 0.48f, 0.09f, 0.48f, 0f, 0f, effArmor, lightLevel)
-        drawMatrixBox(vp, headMatrix, 0f, 0.48f, -0.02f, 0.10f, 0.14f, 0.36f, 0f, 0f, accentColor, 1.0f)
+        if (equippedArmorId == "frozen_crown") {
+            drawMatrixBox(vp, headMatrix, 0f, 0.42f, 0f, 0.48f, 0.08f, 0.48f, 0f, 0f, 0xFF38BDF8L, 1.0f)
+            drawMatrixBox(vp, headMatrix, -0.15f, 0.52f, 0.08f, 0.09f, 0.18f, 0.09f, 0f, 0f, 0xFFE0F2FEL, 1.0f)
+            drawMatrixBox(vp, headMatrix, 0f, 0.56f, 0.10f, 0.11f, 0.25f, 0.11f, 0f, 0f, 0xFFFFFFFFL, 1.0f)
+            drawMatrixBox(vp, headMatrix, 0.15f, 0.52f, 0.08f, 0.09f, 0.18f, 0.09f, 0f, 0f, 0xFFE0F2FEL, 1.0f)
+        } else {
+            drawMatrixBox(vp, headMatrix, 0f, 0.41f, 0.02f, 0.48f, 0.09f, 0.48f, 0f, 0f, effArmor, lightLevel)
+            drawMatrixBox(vp, headMatrix, 0f, 0.48f, -0.02f, 0.10f, 0.14f, 0.36f, 0f, 0f, accentColor, 1.0f)
+        }
 
         // 6. Left & Right Arms + Weapon
         val armWalk = sin(animTime * walkFreq) * (if (hero.isSprinting) 36f else 24f) * walkAmount.coerceAtMost(1.2f) * (1f - pBlend) * (1f - clBlend) * (1f - swBlend)
@@ -473,7 +608,7 @@ class EntityRenderer {
 
         // Hide or tuck weapon gently while climbing so hands grab rungs cleanly, show full held item otherwise
         if (clBlend < 0.65f) {
-            drawHeldItemOnArmMatrix(vp, rightArmMtx, heldCategory, weaponColor, trimGold, lightLevel)
+            drawHeldItemOnArmMatrix(vp, rightArmMtx, heldItemId, heldCategory, heldBlock, weaponColor, lightLevel)
         }
     }
 
@@ -536,9 +671,10 @@ class EntityRenderer {
     private fun drawHeldItemOnArmMatrix(
         vp: FloatArray,
         armMtx: FloatArray,
+        itemId: String?,
         category: ItemCategory,
+        placeBlock: BlockType?,
         itemColor: Long,
-        guardColor: Long,
         lightLevel: Float
     ) {
         val base = FloatArray(16)
@@ -547,25 +683,168 @@ class EntityRenderer {
         Matrix.rotateM(tempMatrix, 0, 52f, 1f, 0f, 0f)
         Matrix.multiplyMM(base, 0, armMtx, 0, tempMatrix, 0)
 
+        drawDetailedItem3D(
+            vp = vp,
+            anchorMtx = base,
+            itemId = itemId,
+            category = category,
+            placeBlock = placeBlock,
+            itemColor = itemColor,
+            lightLevel = lightLevel,
+            scale = 1.0f
+        )
+    }
+
+    private fun drawDetailedItem3D(
+        vp: FloatArray,
+        anchorMtx: FloatArray,
+        itemId: String?,
+        category: ItemCategory,
+        placeBlock: BlockType?,
+        itemColor: Long,
+        lightLevel: Float,
+        scale: Float
+    ) {
+        val base = FloatArray(16)
+        Matrix.setIdentityM(tempMatrix, 0)
+        Matrix.scaleM(tempMatrix, 0, scale, scale, scale)
+        Matrix.multiplyMM(base, 0, anchorMtx, 0, tempMatrix, 0)
+
         when (category) {
+            ItemCategory.SWORD -> {
+                if (itemId == "trident_deep") {
+                    drawMatrixBox(vp, base, 0f, 0.15f, 0f, 0.065f, 0.92f, 0.065f, 0f, 0f, 0xFF0F766EL, lightLevel)
+                    drawMatrixBox(vp, base, 0f, 0.56f, 0f, 0.36f, 0.07f, 0.08f, 0f, 0f, 0xFFFACC15L, 1.0f)
+                    drawMatrixBox(vp, base, -0.14f, 0.72f, 0f, 0.055f, 0.28f, 0.055f, 0f, 0f, itemColor, 1.0f)
+                    drawMatrixBox(vp, base, 0f, 0.78f, 0f, 0.065f, 0.38f, 0.065f, 0f, 0f, 0xFFE0F2FEL, 1.0f)
+                    drawMatrixBox(vp, base, 0.14f, 0.72f, 0f, 0.055f, 0.28f, 0.055f, 0f, 0f, itemColor, 1.0f)
+                } else {
+                    drawMatrixBox(vp, base, 0f, -0.14f, 0f, 0.06f, 0.26f, 0.06f, 0f, 0f, 0xFF5C4033L, lightLevel)
+                    drawMatrixBox(vp, base, 0f, -0.27f, 0f, 0.09f, 0.08f, 0.09f, 0f, 0f, 0xFFF59E0BL, 1.0f)
+                    drawMatrixBox(vp, base, 0f, 0.02f, 0f, 0.30f, 0.07f, 0.09f, 0f, 0f, 0xFFF59E0BL, 1.0f)
+                    drawMatrixBox(vp, base, 0f, 0.50f, 0f, 0.12f, 0.90f, 0.05f, 0f, 0f, itemColor, 1.0f)
+                    drawMatrixBox(vp, base, 0f, 0.52f, 0f, 0.05f, 0.84f, 0.068f, 0f, 0f, 0xFFFFFFFFL, 1.0f)
+                }
+            }
             ItemCategory.PICKAXE -> {
-                drawMatrixBox(vp, base, 0f, 0.22f, 0f, 0.07f, 0.78f, 0.07f, 0f, 0f, 0xFF8A5A36L, lightLevel)
-                drawMatrixBox(vp, base, 0f, 0.58f, 0f, 0.56f, 0.12f, 0.11f, 0f, 0f, itemColor, 1.0f)
-                drawMatrixBox(vp, base, -0.24f, 0.52f, 0f, 0.12f, 0.14f, 0.10f, 0f, 22f, itemColor, 1.0f)
-                drawMatrixBox(vp, base, 0.24f, 0.52f, 0f, 0.12f, 0.14f, 0.10f, 0f, -22f, itemColor, 1.0f)
+                drawMatrixBox(vp, base, 0f, 0.18f, 0f, 0.07f, 0.78f, 0.07f, 0f, 0f, 0xFF8A5A36L, lightLevel)
+                drawMatrixBox(vp, base, 0f, 0.54f, 0f, 0.54f, 0.11f, 0.11f, 0f, 0f, itemColor, 1.0f)
+                drawMatrixBox(vp, base, -0.24f, 0.48f, 0f, 0.12f, 0.14f, 0.09f, 0f, 24f, itemColor, 1.0f)
+                drawMatrixBox(vp, base, 0.24f, 0.48f, 0f, 0.12f, 0.14f, 0.09f, 0f, -24f, itemColor, 1.0f)
             }
             ItemCategory.RANGED -> {
-                drawMatrixBox(vp, base, 0f, 0.26f, 0f, 0.07f, 0.96f, 0.07f, 0f, 0f, itemColor, 1.0f)
-                drawMatrixBox(vp, base, 0f, 0.78f, 0f, 0.20f, 0.20f, 0.20f, 0f, 0f, 0xFFF8FAFC, 1.0f)
+                if (itemId == "nature_bow") {
+                    // Curved 3D Bow + String + Nocked Arrow
+                    drawMatrixBox(vp, base, 0f, 0.16f, 0.08f, 0.08f, 0.42f, 0.08f, 0f, 0f, itemColor, 1.0f)
+                    drawMatrixBox(vp, base, 0f, 0.44f, 0.02f, 0.07f, 0.26f, 0.07f, 28f, 0f, 0xFF6E4A2DL, lightLevel)
+                    drawMatrixBox(vp, base, 0f, -0.12f, 0.02f, 0.07f, 0.26f, 0.07f, -28f, 0f, 0xFF6E4A2DL, lightLevel)
+                    drawMatrixBox(vp, base, 0f, 0.16f, -0.06f, 0.02f, 0.72f, 0.02f, 0f, 0f, 0xFFE2E8F0L, 1.0f)
+                    drawMatrixBox(vp, base, 0f, 0.16f, 0.14f, 0.05f, 0.05f, 0.48f, 0f, 0f, 0xFFFDE047L, 1.0f)
+                } else {
+                    // Shadow Staff
+                    drawMatrixBox(vp, base, 0f, 0.18f, 0f, 0.075f, 0.94f, 0.075f, 0f, 0f, 0xFF312E81L, lightLevel)
+                    drawMatrixBox(vp, base, -0.09f, 0.68f, 0f, 0.06f, 0.22f, 0.06f, 0f, -18f, 0xFF6366F1L, 1.0f)
+                    drawMatrixBox(vp, base, 0.09f, 0.68f, 0f, 0.06f, 0.22f, 0.06f, 0f, 18f, 0xFF6366F1L, 1.0f)
+                    drawMatrixBox(vp, base, 0f, 0.74f, 0f, 0.22f, 0.22f, 0.22f, 22f, 22f, itemColor, 1.0f)
+                    drawMatrixBox(vp, base, 0f, 0.74f, 0f, 0.12f, 0.12f, 0.12f, 0f, 0f, 0xFFFFFFFFL, 1.0f)
+                }
             }
-            ItemCategory.BLOCK, ItemCategory.FOOD, ItemCategory.MATERIAL, ItemCategory.ARMOR, ItemCategory.KEY -> {
-                drawMatrixBox(vp, base, 0f, 0.06f, 0.06f, 0.30f, 0.30f, 0.30f, 15f, 15f, itemColor, 1.0f)
+            ItemCategory.ARMOR -> {
+                if (itemId == "frozen_crown") {
+                    drawMatrixBox(vp, base, 0f, 0.04f, 0f, 0.36f, 0.11f, 0.36f, 0f, 0f, itemColor, 1.0f)
+                    drawMatrixBox(vp, base, -0.12f, 0.17f, 0.10f, 0.08f, 0.18f, 0.08f, 0f, 0f, 0xFFE0F2FEL, 1.0f)
+                    drawMatrixBox(vp, base, 0f, 0.21f, 0.10f, 0.10f, 0.24f, 0.10f, 0f, 0f, 0xFFFFFFFFL, 1.0f)
+                    drawMatrixBox(vp, base, 0.12f, 0.17f, 0.10f, 0.08f, 0.18f, 0.08f, 0f, 0f, 0xFFE0F2FEL, 1.0f)
+                } else {
+                    // Miniature 3D Armored Chestplate
+                    drawMatrixBox(vp, base, 0f, 0.10f, 0f, 0.34f, 0.42f, 0.22f, 0f, 0f, itemColor, 1.0f)
+                    drawMatrixBox(vp, base, -0.22f, 0.26f, 0f, 0.16f, 0.14f, 0.22f, 0f, -12f, itemColor, 0.9f)
+                    drawMatrixBox(vp, base, 0.22f, 0.26f, 0f, 0.16f, 0.14f, 0.22f, 0f, 12f, itemColor, 0.9f)
+                    drawMatrixBox(vp, base, 0f, 0.12f, 0.11f, 0.14f, 0.14f, 0.05f, 0f, 0f, 0xFFFFFFFFL, 1.0f)
+                    drawMatrixBox(vp, base, 0f, -0.05f, 0f, 0.36f, 0.07f, 0.24f, 0f, 0f, 0xFFF59E0BL, 1.0f)
+                }
             }
-            else -> {
-                drawMatrixBox(vp, base, 0f, -0.14f, 0f, 0.06f, 0.28f, 0.06f, 0f, 0f, 0xFF334155L, lightLevel)
-                drawMatrixBox(vp, base, 0f, 0.02f, 0f, 0.28f, 0.07f, 0.09f, 0f, 0f, guardColor, 1.0f)
-                drawMatrixBox(vp, base, 0f, 0.52f, 0f, 0.12f, 0.94f, 0.05f, 0f, 0f, itemColor, 1.0f)
-                drawMatrixBox(vp, base, 0f, 0.54f, 0f, 0.05f, 0.88f, 0.065f, 0f, 0f, 0xFFFFFFFFL, 1.0f)
+            ItemCategory.FOOD -> {
+                if (itemId?.contains("apple") == true) {
+                    drawMatrixBox(vp, base, 0f, 0.06f, 0f, 0.28f, 0.26f, 0.28f, 0f, 0f, itemColor, 1.0f)
+                    drawMatrixBox(vp, base, 0f, 0.24f, 0f, 0.06f, 0.12f, 0.06f, 0f, 10f, 0xFF78350FL, lightLevel)
+                    drawMatrixBox(vp, base, 0.08f, 0.24f, 0f, 0.12f, 0.05f, 0.08f, 0f, -15f, 0xFF4ADE80L, 1.0f)
+                } else {
+                    drawMatrixBox(vp, base, 0f, 0.06f, 0f, 0.34f, 0.14f, 0.24f, 10f, 12f, itemColor, 1.0f)
+                    drawMatrixBox(vp, base, 0.06f, 0.11f, 0.02f, 0.10f, 0.06f, 0.10f, 10f, 12f, 0xFFF8FAFC, 1.0f)
+                }
+            }
+            ItemCategory.KEY -> {
+                drawMatrixBox(vp, base, 0f, -0.04f, 0f, 0.22f, 0.22f, 0.07f, 0f, 0f, itemColor, 1.0f)
+                drawMatrixBox(vp, base, 0f, -0.04f, 0f, 0.10f, 0.10f, 0.09f, 0f, 0f, 0xFF0F172AL, 1.0f)
+                drawMatrixBox(vp, base, 0f, 0.28f, 0f, 0.07f, 0.44f, 0.07f, 0f, 0f, itemColor, 1.0f)
+                drawMatrixBox(vp, base, 0.10f, 0.42f, 0f, 0.14f, 0.07f, 0.07f, 0f, 0f, itemColor, 1.0f)
+                drawMatrixBox(vp, base, 0.09f, 0.29f, 0f, 0.12f, 0.06f, 0.07f, 0f, 0f, itemColor, 1.0f)
+            }
+            ItemCategory.MATERIAL -> {
+                when (itemId) {
+                    "stick" -> {
+                        drawMatrixBox(vp, base, 0f, 0.16f, 0f, 0.07f, 0.62f, 0.07f, 0f, 14f, itemColor, lightLevel)
+                    }
+                    "bone" -> {
+                        drawMatrixBox(vp, base, 0f, 0.12f, 0f, 0.08f, 0.48f, 0.08f, 0f, 15f, 0xFFF8FAFC, 1.0f)
+                        drawMatrixBox(vp, base, 0f, 0.36f, 0f, 0.20f, 0.10f, 0.12f, 0f, 15f, 0xFFF8FAFC, 1.0f)
+                        drawMatrixBox(vp, base, 0f, -0.12f, 0f, 0.20f, 0.10f, 0.12f, 0f, 15f, 0xFFF8FAFC, 1.0f)
+                    }
+                    "iron_ingot", "gold_ingot" -> {
+                        drawMatrixBox(vp, base, 0f, 0.05f, 0f, 0.34f, 0.12f, 0.20f, 12f, 10f, itemColor, 1.0f)
+                        drawMatrixBox(vp, base, 0f, 0.12f, 0f, 0.26f, 0.07f, 0.14f, 12f, 10f, 0xFFFFFFFFL, 1.0f)
+                    }
+                    "diamond", "aether_crystal" -> {
+                        drawMatrixBox(vp, base, 0f, 0.12f, 0f, 0.20f, 0.38f, 0.20f, 12f, 20f, itemColor, 1.0f)
+                        drawMatrixBox(vp, base, 0.08f, 0.04f, 0.08f, 0.12f, 0.22f, 0.12f, -10f, -15f, 0xFFFFFFFFL, 1.0f)
+                    }
+                    else -> {
+                        drawMatrixBox(vp, base, 0f, 0.08f, 0f, 0.24f, 0.22f, 0.24f, 10f, 14f, itemColor, 1.0f)
+                        drawMatrixBox(vp, base, 0.09f, 0.14f, 0.07f, 0.12f, 0.12f, 0.12f, 10f, 14f, 0xFFE2E8F0L, 1.0f)
+                    }
+                }
+            }
+            ItemCategory.BLOCK -> {
+                when (placeBlock) {
+                    BlockType.TORCH_BLOCK -> {
+                        drawMatrixBox(vp, base, 0f, 0.10f, 0f, 0.09f, 0.44f, 0.09f, 0f, 0f, 0xFF8A5A36L, lightLevel)
+                        drawMatrixBox(vp, base, 0f, 0.36f, 0f, 0.14f, 0.16f, 0.14f, 0f, 0f, 0xFFF97316L, 1.0f)
+                        drawMatrixBox(vp, base, 0f, 0.44f, 0f, 0.10f, 0.12f, 0.10f, 0f, 0f, 0xFFFEF08AL, 1.0f)
+                    }
+                    BlockType.LADDER -> {
+                        drawMatrixBox(vp, base, -0.14f, 0.14f, 0f, 0.06f, 0.56f, 0.06f, 0f, 0f, 0xFF7C4E26L, lightLevel)
+                        drawMatrixBox(vp, base, 0.14f, 0.14f, 0f, 0.06f, 0.56f, 0.06f, 0f, 0f, 0xFF7C4E26L, lightLevel)
+                        drawMatrixBox(vp, base, 0f, -0.02f, 0f, 0.30f, 0.06f, 0.06f, 0f, 0f, itemColor, 1.0f)
+                        drawMatrixBox(vp, base, 0f, 0.14f, 0f, 0.30f, 0.06f, 0.06f, 0f, 0f, itemColor, 1.0f)
+                        drawMatrixBox(vp, base, 0f, 0.30f, 0f, 0.30f, 0.06f, 0.06f, 0f, 0f, itemColor, 1.0f)
+                    }
+                    BlockType.CRAFTING_TABLE -> {
+                        drawMatrixBox(vp, base, 0f, 0.08f, 0f, 0.32f, 0.28f, 0.32f, 12f, 14f, itemColor, 1.0f)
+                        drawMatrixBox(vp, base, 0f, 0.22f, 0f, 0.34f, 0.06f, 0.34f, 12f, 14f, 0xFF5C3A1EL, lightLevel)
+                        drawMatrixBox(vp, base, 0f, 0.08f, 0.165f, 0.14f, 0.16f, 0.03f, 12f, 14f, 0xFF94A3B8L, 1.0f)
+                    }
+                    BlockType.FURNACE -> {
+                        drawMatrixBox(vp, base, 0f, 0.08f, 0f, 0.32f, 0.32f, 0.32f, 12f, 14f, itemColor, lightLevel)
+                        drawMatrixBox(vp, base, 0f, 0.02f, 0.165f, 0.18f, 0.13f, 0.03f, 12f, 14f, 0xFFF97316L, 1.0f)
+                    }
+                    BlockType.CHEST -> {
+                        drawMatrixBox(vp, base, 0f, 0.08f, 0f, 0.32f, 0.28f, 0.28f, 12f, 14f, itemColor, lightLevel)
+                        drawMatrixBox(vp, base, 0f, 0.16f, 0f, 0.33f, 0.04f, 0.29f, 12f, 14f, 0xFF4A2E14L, lightLevel)
+                        drawMatrixBox(vp, base, 0f, 0.12f, 0.15f, 0.08f, 0.10f, 0.04f, 12f, 14f, 0xFFFACC15L, 1.0f)
+                    }
+                    BlockType.GRASS, BlockType.SNOW_GRASS -> {
+                        drawMatrixBox(vp, base, 0f, 0.04f, 0f, 0.30f, 0.22f, 0.30f, 12f, 14f, 0xFF7D5536L, lightLevel)
+                        drawMatrixBox(vp, base, 0f, 0.19f, 0f, 0.31f, 0.10f, 0.31f, 12f, 14f, itemColor, 1.0f)
+                    }
+                    BlockType.WOOD_LOG -> {
+                        drawMatrixBox(vp, base, 0f, 0.08f, 0f, 0.30f, 0.32f, 0.30f, 12f, 14f, itemColor, lightLevel)
+                        drawMatrixBox(vp, base, 0f, 0.24f, 0f, 0.22f, 0.04f, 0.22f, 12f, 14f, 0xFFB88D5AL, 1.0f)
+                    }
+                    else -> {
+                        drawMatrixBox(vp, base, 0f, 0.08f, 0f, 0.30f, 0.30f, 0.30f, 12f, 14f, itemColor, 1.0f)
+                    }
+                }
             }
         }
     }
@@ -598,6 +877,8 @@ class EntityRenderer {
         lightLevel: Float,
         hero: com.example.game.HeroAnimState = com.example.game.HeroAnimState(),
         heldCategory: ItemCategory = if (isWeaponOrTool) ItemCategory.SWORD else ItemCategory.BLOCK,
+        heldItemId: String? = null,
+        heldBlock: BlockType? = null,
         armorColor: Long = 0xFF475569L
     ) {
         GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)
@@ -656,36 +937,28 @@ class EntityRenderer {
         Matrix.multiplyMM(mvpMatrix, 0, projMatrix, 0, modelMatrix, 0)
         uploadColorAndDraw(armorColor, effLight)
 
-        // Held voxel weapon, pickaxe, staff/bow, or block/gear in 1st person
+        // Held voxel weapon, pickaxe, bow/staff, armor, key, food, material, or detailed block in 1st person
         val heldAnchor = FloatArray(16)
         Matrix.setIdentityM(heldAnchor, 0)
         Matrix.translateM(
             heldAnchor, 0,
             0.44f + bobX - swingRad * 0.30f - useRad * 0.20f,
-            -0.22f + bobY - swingRad * 0.12f + useRad * 0.18f + emoteRad * 0.24f,
+            -0.25f + bobY - swingRad * 0.12f + useRad * 0.18f + emoteRad * 0.24f,
             -0.96f
         )
         Matrix.rotateM(heldAnchor, 0, -16f - swingRad * 64f - swimTilt, 1f, 0f, 0f)
         Matrix.rotateM(heldAnchor, 0, 12f + swingRad * 25f + emoteRad * 18f, 0f, 0f, 1f)
 
-        when (heldCategory) {
-            ItemCategory.PICKAXE -> {
-                drawMatrixBox(projMatrix, heldAnchor, 0f, 0f, 0f, 0.055f, 0.44f, 0.055f, 0f, 0f, 0xFF8A5A36L, effLight)
-                drawMatrixBox(projMatrix, heldAnchor, 0f, 0.22f, 0f, 0.34f, 0.08f, 0.07f, 0f, 0f, itemColor, 1.0f)
-            }
-            ItemCategory.RANGED -> {
-                drawMatrixBox(projMatrix, heldAnchor, 0f, 0f, 0f, 0.06f, 0.52f, 0.06f, 0f, 0f, itemColor, 1.0f)
-                drawMatrixBox(projMatrix, heldAnchor, 0f, 0.28f, 0f, 0.14f, 0.14f, 0.14f, 0f, 0f, 0xFFF8FAFC, 1.0f)
-            }
-            ItemCategory.SWORD -> {
-                drawMatrixBox(projMatrix, heldAnchor, 0f, -0.18f, 0f, 0.18f, 0.05f, 0.07f, 0f, 0f, 0xFFF59E0BL, 1.0f)
-                drawMatrixBox(projMatrix, heldAnchor, 0f, 0.08f, 0f, 0.085f, 0.50f, 0.045f, 0f, 0f, itemColor, 1.0f)
-                drawMatrixBox(projMatrix, heldAnchor, 0f, 0.10f, 0f, 0.035f, 0.46f, 0.06f, 0f, 0f, 0xFFFFFFFFL, 1.0f)
-            }
-            else -> {
-                drawMatrixBox(projMatrix, heldAnchor, 0f, 0f, 0f, 0.25f, 0.25f, 0.25f, 18f, 22f, itemColor, 1.0f)
-            }
-        }
+        drawDetailedItem3D(
+            vp = projMatrix,
+            anchorMtx = heldAnchor,
+            itemId = heldItemId,
+            category = heldCategory,
+            placeBlock = heldBlock,
+            itemColor = itemColor,
+            lightLevel = effLight,
+            scale = 0.65f
+        )
     }
 
     fun drawSolidCube(

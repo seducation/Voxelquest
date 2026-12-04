@@ -48,7 +48,7 @@ enum class BlockType(
     PRISMARINE_BRICK(28, "Abyssal Tile", true, false, false, 2.4f, 0.25f, 34, 34, 34, BlockCategory.DUNGEON),
     MOSSY_BRICK(29, "Overgrown Stone", true, false, false, 2.0f, 0.05f, 35, 35, 35, BlockCategory.DUNGEON),
     VOID_STONE(30, "Void Monolith", true, false, false, 3.8f, 0.35f, 36, 36, 36, BlockCategory.DUNGEON),
-    TORCH_BLOCK(31, "Glow Lantern", true, false, false, 0.3f, 1.0f, 37, 37, 37, BlockCategory.UTILITY),
+    TORCH_BLOCK(31, "Glow Lantern", true, true, false, 0.3f, 1.0f, 37, 37, 37, BlockCategory.UTILITY),
     PRESSURE_PLATE(32, "Rune Trigger", true, false, false, 0.8f, 0.35f, 38, 38, 30, BlockCategory.DUNGEON),
     LOCKED_DOOR(33, "Sealed Gate", true, false, false, 6.0f, 0.2f, 39, 39, 39, BlockCategory.DUNGEON),
     BOSS_ALTAR(34, "Summon Altar", true, false, false, 4.0f, 0.85f, 40, 41, 29, BlockCategory.DUNGEON),
