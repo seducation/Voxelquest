@@ -67,6 +67,11 @@ data class HudState(
     val equippedArmor: GameItem? = null,
     val isFlying: Boolean = false,
     val isSprinting: Boolean = false,
+    val stance: PlayerStance = PlayerStance.STANDING,
+    val isClimbing: Boolean = false,
+    val isWallClimbEnabled: Boolean = false,
+    val isSwimming: Boolean = false,
+    val isEmoting: Boolean = false,
     val isDead: Boolean = false,
     val targetBlockName: String? = null,
     val miningProgress: Float = 0f,
@@ -148,6 +153,9 @@ class GameSimulation(
     @Volatile var isSprinting = false
     @Volatile var isFlying = (initialMode == GameMode.CREATIVE)
     @Volatile var isMiningHeld = false
+    @Volatile var stance = PlayerStance.STANDING
+    @Volatile var isWallClimbEnabled = false
+    @Volatile var isClimbing = false
 
     // World entities
     val creatures = CopyOnWriteArrayList<CreatureEntity>()
@@ -169,7 +177,23 @@ class GameSimulation(
     private var cachedMinimap = MinimapSnapshot()
     private var animClock = 0f
     private var swingAnim = 0f
+    private var useAnim = 0f
+    private var emoteAnim = 0f
+    private var emoteCounter = 0
+    private var hurtRecoil = 0f
+    private var landSquash = 0f
     private var lastHorizSpeed = 0f
+    private var currentEyeHeight = 1.62f
+    private var crouchBlend = 0f
+    private var proneBlend = 0f
+    private var climbBlend = 0f
+    private var swimBlend = 0f
+    private var airBlend = 0f
+    private var flyBlend = 0f
+    private var climbClock = 0f
+    private var climbSpeedNorm = 0f
+    private var climbStepAccum = 0f
+    private var wasOnGround = false
     @Volatile var isThirdPerson = false
 
     init {
@@ -213,6 +237,18 @@ class GameSimulation(
         if (swingAnim > 0f) {
             swingAnim = (swingAnim - dt * 3.4f).coerceAtLeast(0f)
         }
+        if (useAnim > 0f) {
+            useAnim = (useAnim - dt * 2.6f).coerceAtLeast(0f)
+        }
+        if (emoteAnim > 0f) {
+            emoteAnim = (emoteAnim - dt * 0.85f).coerceAtLeast(0f)
+        }
+        if (hurtRecoil > 0f) {
+            hurtRecoil = (hurtRecoil - dt * 3.8f).coerceAtLeast(0f)
+        }
+        if (landSquash > 0f) {
+            landSquash = (landSquash - dt * 4.2f).coerceAtLeast(0f)
+        }
 
         // Chunk streaming around player
         chunkUpdateTimer += dt
@@ -224,6 +260,7 @@ class GameSimulation(
 
         // Player Movement & Collision
         stepPlayerPhysics(dt)
+        stepAnimationBlends(dt)
 
         // Raycast target block
         val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
@@ -231,7 +268,7 @@ class GameSimulation(
         val dirX = -sin(yawRad) * cos(pitchRad)
         val dirY = sin(pitchRad)
         val dirZ = cos(yawRad) * cos(pitchRad)
-        targetHit = worldManager.raycastBlock(px, py + 1.62f, pz, dirX, dirY, dirZ, 5.5f)
+        targetHit = worldManager.raycastBlock(px, py + currentEyeHeight, pz, dirX, dirY, dirZ, 5.5f)
 
         // Continuous mining if held
         if (isMiningHeld) {
@@ -263,6 +300,72 @@ class GameSimulation(
         syncHud(newTime)
     }
 
+    private fun stepAnimationBlends(dt: Float) {
+        val rate = min(1f, dt * 11f)
+        val targetCrouch = if (stance == PlayerStance.CROUCHING && !isClimbing && !inWater && !isFlying) 1f else 0f
+        val targetProne = if (stance == PlayerStance.LYING && !isClimbing && !inWater && !isFlying) 1f else 0f
+        val targetClimb = if (isClimbing) 1f else 0f
+        val targetSwim = if (inWater && !isClimbing && !isFlying) 1f else 0f
+        val targetFly = if (isFlying) 1f else 0f
+        val targetAir = if (!onGround && !isClimbing && !inWater && !isFlying) 1f else 0f
+
+        crouchBlend += (targetCrouch - crouchBlend) * rate
+        proneBlend += (targetProne - proneBlend) * rate
+        climbBlend += (targetClimb - climbBlend) * rate
+        swimBlend += (targetSwim - swimBlend) * rate
+        flyBlend += (targetFly - flyBlend) * rate
+        airBlend += (targetAir - airBlend) * rate
+
+        val targetEye = when {
+            isClimbing -> 1.48f
+            stance == PlayerStance.LYING && !isFlying -> 0.46f
+            stance == PlayerStance.CROUCHING && !isFlying -> 1.12f
+            inWater -> 1.32f
+            else -> 1.62f
+        }
+        currentEyeHeight += (targetEye - currentEyeHeight) * min(1f, dt * 12f)
+    }
+
+    private fun isOnLadderBlock(): Boolean {
+        val bx = floor(px).toInt()
+        val bz = floor(pz).toInt()
+        val feetY = floor(py + 0.1f).toInt()
+        val bodyY = floor(py + 0.9f).toInt()
+        val headY = floor(py + 1.55f).toInt()
+        return worldManager.getBlock(bx, feetY, bz).isClimbable ||
+            worldManager.getBlock(bx, bodyY, bz).isClimbable ||
+            worldManager.getBlock(bx, headY, bz).isClimbable
+    }
+
+    private fun isNearClimbableWall(): Boolean {
+        val reach = 0.56f
+        val checkYs = listOf(floor(py + 0.35f).toInt(), floor(py + 1.05f).toInt())
+        val offsets = listOf(
+            reach to 0f,
+            -reach to 0f,
+            0f to reach,
+            0f to -reach
+        )
+        for (cy in checkYs) {
+            for ((ox, oz) in offsets) {
+                val b = worldManager.getBlock(floor(px + ox).toInt(), cy, floor(pz + oz).toInt())
+                if (b.isSolid || b.isClimbable) return true
+            }
+        }
+        return false
+    }
+
+    private fun currentHitboxHeight(): Float = when {
+        isClimbing -> 1.72f
+        stance == PlayerStance.LYING && !isFlying -> 0.78f
+        stance == PlayerStance.CROUCHING && !isFlying -> 1.28f
+        else -> 1.75f
+    }
+
+    private fun canOccupyHeight(targetHeight: Float): Boolean {
+        return !collidesAABB(px, py, pz, 0.30f, targetHeight)
+    }
+
     private fun stepPlayerPhysics(dt: Float) {
         val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
         val fwdX = -sin(yawRad)
@@ -284,14 +387,25 @@ class GameSimulation(
         inWater = (bodyBlock == BlockType.WATER || headBlock == BlockType.WATER)
         inLava = (bodyBlock == BlockType.LAVA || headBlock == BlockType.LAVA)
 
+        val onLadder = isOnLadderBlock()
+        val canWallClimb = isWallClimbEnabled && isNearClimbableWall()
+        isClimbing = !isFlying && (onLadder || canWallClimb)
+        if (isClimbing && stance == PlayerStance.LYING && canOccupyHeight(1.72f)) {
+            stance = PlayerStance.STANDING
+        }
+
+        val effectiveSprint = isSprinting && stance == PlayerStance.STANDING && !isClimbing && !inWater
         val baseSpeed = when {
             isFlying -> 11.5f
+            isClimbing -> 2.7f
             inWater -> 3.6f
-            isSprinting -> 7.6f
+            stance == PlayerStance.LYING -> 1.95f
+            stance == PlayerStance.CROUCHING -> 2.75f
+            effectiveSprint -> 7.6f
             else -> 4.9f
         }
 
-        val accel = if (floorBlock == BlockType.ICE && !isFlying) 0.12f else 0.45f
+        val accel = if (floorBlock == BlockType.ICE && !isFlying && !isClimbing) 0.12f else 0.45f
         vx += (wishX * baseSpeed - vx) * accel
         vz += (wishZ * baseSpeed - vz) * accel
 
@@ -302,34 +416,71 @@ class GameSimulation(
                 else -> vy * 0.75f
             }
             fallPeakY = py
+            climbSpeedNorm = 0f
+        } else if (isClimbing) {
+            val climbDir = when {
+                inputJumpHeld || inputForward > 0.18f -> 1f
+                inputDescendHeld || inputForward < -0.18f -> -1f
+                else -> 0f
+            }
+            vy = climbDir * 4.2f
+            climbSpeedNorm = if (climbDir != 0f) 1f else 0f
+            if (climbDir != 0f) {
+                climbClock += dt * 7.2f
+                climbStepAccum += dt
+                if (climbStepAccum >= 0.34f) {
+                    climbStepAccum = 0f
+                    soundEngine.playFootstep()
+                }
+            }
+            fallPeakY = py
         } else if (inWater) {
+            climbSpeedNorm = 0f
             vy -= 6.5f * dt
             if (inputJumpHeld) vy = 4.2f
+            if (inputDescendHeld) vy = -4.0f
             vy = vy.coerceIn(-4.5f, 4.5f)
             fallPeakY = py
         } else {
+            climbSpeedNorm = 0f
             vy -= 22f * dt
             if (inputJumpHeld && onGround) {
-                vy = 8.2f
+                if (stance == PlayerStance.LYING && canOccupyHeight(1.75f)) {
+                    stance = PlayerStance.STANDING
+                    vy = 6.8f
+                } else if (stance == PlayerStance.CROUCHING) {
+                    vy = 6.6f
+                } else {
+                    vy = 8.2f
+                }
                 onGround = false
                 soundEngine.playJump()
             }
         }
 
+        wasOnGround = onGround
+        val preMoveVy = vy
         moveWithCollisions(vx * dt, vy * dt, vz * dt)
+
+        if (!wasOnGround && onGround && !inWater && !isClimbing && !isFlying) {
+            val impact = (-preMoveVy / 14f).coerceIn(0.28f, 1.0f)
+            landSquash = max(landSquash, impact)
+            soundEngine.playFootstep()
+        }
 
         // Footsteps & hunger drain on movement
         val horizSpeed = sqrt(vx * vx + vz * vz)
         lastHorizSpeed = horizSpeed
-        if (onGround && horizSpeed > 1.2f) {
+        if (onGround && horizSpeed > 1.2f && !isClimbing) {
             stepAccumulator += horizSpeed * dt
-            if (stepAccumulator >= 2.2f) {
+            val stepInterval = if (stance == PlayerStance.LYING) 1.6f else 2.2f
+            if (stepAccumulator >= stepInterval) {
                 stepAccumulator = 0f
                 soundEngine.playFootstep()
             }
         }
         if (!isFlying && horizSpeed > 0.5f) {
-            hungerDrainAccum += dt * (if (isSprinting) 0.25f else 0.08f)
+            hungerDrainAccum += dt * (if (effectiveSprint) 0.25f else 0.08f)
         }
 
         // Dungeon Rune Pressure Plate detection
@@ -346,20 +497,40 @@ class GameSimulation(
         }
     }
 
+    private fun hasGroundSupport(cx: Float, cy: Float, cz: Float, halfW: Float): Boolean {
+        val minX = floor(cx - halfW).toInt()
+        val maxX = floor(cx + halfW).toInt()
+        val minZ = floor(cz - halfW).toInt()
+        val maxZ = floor(cz + halfW).toInt()
+        val checkY1 = floor(cy - 0.25f).toInt()
+        val checkY2 = floor(cy - 1.15f).toInt()
+        for (bx in minX..maxX) {
+            for (bz in minZ..maxZ) {
+                if (worldManager.getBlock(bx, checkY1, bz).isSolid ||
+                    worldManager.getBlock(bx, checkY2, bz).isSolid
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private fun moveWithCollisions(dx: Float, dy: Float, dz: Float) {
         val halfW = 0.30f
-        val height = 1.75f
+        val height = currentHitboxHeight()
+        val sneakLedgeGuard = (stance == PlayerStance.CROUCHING && onGround && !isClimbing && !inWater && !isFlying)
 
         // X axis
         px += dx
-        if (collidesAABB(px, py, pz, halfW, height)) {
+        if (collidesAABB(px, py, pz, halfW, height) || (sneakLedgeGuard && !hasGroundSupport(px, py, pz, halfW))) {
             px -= dx
             vx = 0f
         }
 
         // Z axis
         pz += dz
-        if (collidesAABB(px, py, pz, halfW, height)) {
+        if (collidesAABB(px, py, pz, halfW, height) || (sneakLedgeGuard && !hasGroundSupport(px, py, pz, halfW))) {
             pz -= dz
             vz = 0f
         }
@@ -370,7 +541,7 @@ class GameSimulation(
         if (collidesAABB(px, py, pz, halfW, height)) {
             py = prevY
             if (dy < 0f) {
-                if (!onGround && _hudState.value.gameMode == GameMode.SURVIVAL && !inWater && !isFlying) {
+                if (!onGround && _hudState.value.gameMode == GameMode.SURVIVAL && !inWater && !isFlying && !isClimbing) {
                     val fallDist = fallPeakY - py
                     if (fallDist > 3.6f) {
                         val dmg = ((fallDist - 3.6f) * 1.8f).coerceAtMost(18f)
@@ -485,20 +656,96 @@ class GameSimulation(
         }
     }
 
+    fun toggleCrouch() {
+        if (stance == PlayerStance.CROUCHING) {
+            if (canOccupyHeight(1.75f)) {
+                stance = PlayerStance.STANDING
+            } else {
+                showBanner("Low ceiling — stay crouched!")
+                return
+            }
+        } else {
+            if (canOccupyHeight(1.28f)) {
+                stance = PlayerStance.CROUCHING
+                manualSprintToggle = false
+                isSprinting = false
+            } else {
+                showBanner("Tunnel too low to crouch!")
+                return
+            }
+        }
+        syncHud()
+    }
+
+    fun toggleLying() {
+        if (stance == PlayerStance.LYING) {
+            when {
+                canOccupyHeight(1.75f) -> stance = PlayerStance.STANDING
+                canOccupyHeight(1.28f) -> {
+                    stance = PlayerStance.CROUCHING
+                    showBanner("Low ceiling — crouched instead of standing")
+                }
+                else -> {
+                    showBanner("Low tunnel — stay lying down!")
+                    return
+                }
+            }
+        } else {
+            stance = PlayerStance.LYING
+            manualSprintToggle = false
+            isSprinting = false
+        }
+        syncHud()
+    }
+
+    fun requestStance(target: PlayerStance) {
+        when (target) {
+            PlayerStance.STANDING -> if (canOccupyHeight(1.75f)) stance = PlayerStance.STANDING
+            PlayerStance.CROUCHING -> if (canOccupyHeight(1.28f)) {
+                stance = PlayerStance.CROUCHING
+                manualSprintToggle = false
+                isSprinting = false
+            }
+            PlayerStance.LYING -> {
+                stance = PlayerStance.LYING
+                manualSprintToggle = false
+                isSprinting = false
+            }
+        }
+        syncHud()
+    }
+
+    fun toggleWallClimb() {
+        isWallClimbEnabled = !isWallClimbEnabled
+        _hudState.value = _hudState.value.copy(isWallClimbEnabled = isWallClimbEnabled)
+        if (isWallClimbEnabled) {
+            showBanner("Wall Climb Ready — approach a wall or ladder to climb!")
+        }
+    }
+
+    fun triggerEmote() {
+        emoteAnim = 1.0f
+        emoteCounter = (emoteCounter + 1) % 2
+        _hudState.value = _hudState.value.copy(isEmoting = true)
+    }
+
     private var manualSprintToggle = false
     private var autoSprintLocked = false
 
     fun toggleSprint() {
         manualSprintToggle = !manualSprintToggle
         isSprinting = manualSprintToggle || autoSprintLocked
-        _hudState.value = _hudState.value.copy(isSprinting = isSprinting)
+        if (isSprinting && stance != PlayerStance.STANDING && canOccupyHeight(1.75f)) {
+            stance = PlayerStance.STANDING
+        }
+        _hudState.value = _hudState.value.copy(isSprinting = isSprinting, stance = stance)
     }
 
     fun setJoystickInput(strafe: Float, forward: Float, isAutoSprintLocked: Boolean) {
         inputStrafe = strafe.coerceIn(-1f, 1f)
         inputForward = forward.coerceIn(-1f, 1f)
         autoSprintLocked = isAutoSprintLocked
-        val nextSprint = manualSprintToggle || autoSprintLocked
+        val nextSprint = (manualSprintToggle || autoSprintLocked) && stance == PlayerStance.STANDING
         if (nextSprint != isSprinting) {
             isSprinting = nextSprint
             _hudState.value = _hudState.value.copy(isSprinting = isSprinting)
@@ -627,6 +874,7 @@ class GameSimulation(
 
         worldManager.setBlock(target.placeX, target.placeY, target.placeZ, placeBlock)
         onBlockChanged(target.placeX, target.placeY, target.placeZ, placeBlock.id)
+        useAnim = 0.85f
         soundEngine.playBlockPlace()
 
         if (_hudState.value.gameMode == GameMode.SURVIVAL) {
@@ -717,6 +965,7 @@ class GameSimulation(
         val hud = _hudState.value
         val newHunger = (hud.hunger + food.hungerRestore).coerceAtMost(hud.maxHunger)
         val newHealth = (hud.health + food.healthRestore).coerceAtMost(hud.maxHealth)
+        useAnim = 1.0f
         _hudState.value = hud.copy(health = newHealth, hunger = newHunger)
         if (hud.gameMode == GameMode.SURVIVAL) {
             consumeFromSlot(hud.selectedSlot, 1)
@@ -1069,6 +1318,7 @@ class GameSimulation(
         if (hud.gameMode == GameMode.CREATIVE || hud.isDead) return
         val mitigated = (rawDmg * (1f - hud.armorDefense)).coerceAtLeast(0.5f)
         val newHp = (hud.health - mitigated).coerceAtLeast(0f)
+        hurtRecoil = 1.0f
         soundEngine.playHurt()
         _hudState.value = hud.copy(
             health = newHp,
@@ -1231,6 +1481,11 @@ class GameSimulation(
             playerY = py,
             playerZ = pz,
             yawDeg = yawDeg,
+            stance = stance,
+            isClimbing = isClimbing,
+            isWallClimbEnabled = isWallClimbEnabled,
+            isSwimming = inWater,
+            isEmoting = emoteAnim > 0.02f,
             currentBiome = biome,
             currentDungeon = dungeon,
             timeOfDay = timeOverride ?: cur.timeOfDay,
@@ -1252,9 +1507,13 @@ class GameSimulation(
             held.category == ItemCategory.PICKAXE ||
             held.category == ItemCategory.SWORD ||
             held.category == ItemCategory.RANGED
+        val bobY = if (onGround && lastHorizSpeed > 0.4f && !isClimbing) {
+            sin(animClock * (if (isSprinting) 11f else 7.5f)) * (if (stance == PlayerStance.LYING) 0.025f else 0.045f)
+        } else 0f
+        val camYPos = py + currentEyeHeight - landSquash * 0.14f + bobY
         return VoxelGLRenderer.RenderSnapshot(
             camX = px,
-            camY = py + 1.62f,
+            camY = camYPos,
             camZ = pz,
             playerX = px,
             playerY = py,
@@ -1266,10 +1525,32 @@ class GameSimulation(
             inLava = inLava,
             isThirdPerson = isThirdPerson,
             animTime = animClock,
-            walkAmount = (lastHorizSpeed / 5.2f).coerceIn(0f, 1f),
+            walkAmount = (lastHorizSpeed / 5.2f).coerceIn(0f, 1.45f),
             swingProgress = swingAnim,
             heldItemColorHex = held?.tintHex ?: 0xFF22D3EEL,
             heldIsWeaponOrTool = heldIsTool,
+            heroAnim = HeroAnimState(
+                stance = stance,
+                isSprinting = isSprinting && stance == PlayerStance.STANDING,
+                isClimbing = isClimbing,
+                isSwimming = inWater,
+                isFlying = isFlying,
+                isAirborne = !onGround && !isClimbing && !inWater && !isFlying,
+                verticalVelocity = vy,
+                climbAmount = climbSpeedNorm,
+                climbPhase = climbClock,
+                crouchBlend = crouchBlend,
+                proneBlend = proneBlend,
+                climbBlend = climbBlend,
+                swimBlend = swimBlend,
+                airBlend = airBlend,
+                flyBlend = flyBlend,
+                landSquash = landSquash,
+                hurtRecoil = hurtRecoil,
+                useProgress = useAnim,
+                emoteProgress = emoteAnim,
+                emoteType = emoteCounter
+            ),
             targetHit = targetHit,
             creatures = creatures.toList(),
             drops = drops.toList(),

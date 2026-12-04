@@ -6,6 +6,7 @@ import android.opengl.GLUtils
 import android.opengl.Matrix
 import com.example.game.CreatureEntity
 import com.example.game.DroppedItemEntity
+import com.example.game.HeroAnimState
 import com.example.game.RemotePlayerAvatar
 import com.example.world.ChunkCoord
 import com.example.world.RaycastHit
@@ -40,6 +41,7 @@ class VoxelGLRenderer(
         val swingProgress: Float = 0f,
         val heldItemColorHex: Long = 0xFF22D3EEL,
         val heldIsWeaponOrTool: Boolean = true,
+        val heroAnim: HeroAnimState = HeroAnimState(),
         val targetHit: RaycastHit? = null,
         val creatures: List<CreatureEntity> = emptyList(),
         val drops: List<DroppedItemEntity> = emptyList(),
@@ -191,9 +193,10 @@ class VoxelGLRenderer(
         if (snap.isThirdPerson) {
             var dist = 0.4f
             val maxCamDist = 3.5f
+            val stanceLift = 0.35f - 0.08f * snap.heroAnim.crouchBlend - 0.16f * snap.heroAnim.proneBlend
             while (dist <= maxCamDist) {
                 val tx = snap.camX - dirX * dist
-                val ty = snap.camY - dirY * dist + 0.35f
+                val ty = snap.camY - dirY * dist + stanceLift
                 val tz = snap.camZ - dirZ * dist
                 val hitSolid = world?.getBlock(
                     kotlin.math.floor(tx).toInt(),
@@ -239,7 +242,8 @@ class VoxelGLRenderer(
                 armorColor = 0xFF334155L,
                 accentColor = 0xFF38BDF8L,
                 weaponColor = snap.heldItemColorHex,
-                lightLevel = sunLevel
+                lightLevel = sunLevel,
+                hero = snap.heroAnim
             )
         } else {
             entityRenderer.drawFirstPersonHeld(
@@ -248,7 +252,8 @@ class VoxelGLRenderer(
                 isWeaponOrTool = snap.heldIsWeaponOrTool,
                 swingProgress = snap.swingProgress,
                 bobPhase = snap.animTime * 7.5f * snap.walkAmount,
-                lightLevel = sunLevel
+                lightLevel = sunLevel,
+                hero = snap.heroAnim
             )
         }
         entityRenderer.endPass()

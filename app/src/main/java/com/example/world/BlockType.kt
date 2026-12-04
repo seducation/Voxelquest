@@ -52,7 +52,11 @@ enum class BlockType(
     PRESSURE_PLATE(32, "Rune Trigger", true, false, false, 0.8f, 0.35f, 38, 38, 30, BlockCategory.DUNGEON),
     LOCKED_DOOR(33, "Sealed Gate", true, false, false, 6.0f, 0.2f, 39, 39, 39, BlockCategory.DUNGEON),
     BOSS_ALTAR(34, "Summon Altar", true, false, false, 4.0f, 0.85f, 40, 41, 29, BlockCategory.DUNGEON),
-    BEDROCK(35, "Core Bedrock", true, false, false, 999f, 0f, 42, 42, 42, BlockCategory.NATURAL);
+    BEDROCK(35, "Core Bedrock", true, false, false, 999f, 0f, 42, 42, 42, BlockCategory.NATURAL),
+    LADDER(36, "Timber Ladder", false, true, false, 0.4f, 0f, 43, 43, 43, BlockCategory.UTILITY);
+
+    val isClimbable: Boolean
+        get() = this == LADDER
 
     companion object {
         private val byId = Array(256) { AIR }

@@ -128,6 +128,7 @@ fun MainMenuScreen(
     var selectedLobbyMode by remember { mutableStateOf(LobbyModeTile.SURVIVAL) }
     var selectedWorldId by remember { mutableStateOf<String?>(null) }
     var activeOverlay by remember { mutableStateOf(LobbyOverlay.NONE) }
+    var previewPoseIndex by remember { mutableStateOf(0) }
 
     LaunchedEffect(worlds, selectedLobbyMode) {
         val modeWorlds = worlds.filter { it.gameMode == selectedLobbyMode.gameMode.name }
@@ -153,6 +154,9 @@ fun MainMenuScreen(
     }
 
     val heroRenderer = remember { LobbyHeroGLRenderer() }
+    LaunchedEffect(previewPoseIndex) {
+        heroRenderer.previewPoseIndex = previewPoseIndex
+    }
     LaunchedEffect(selectedLobbyMode) {
         when (selectedLobbyMode) {
             LobbyModeTile.SURVIVAL -> {
@@ -286,7 +290,7 @@ fun MainMenuScreen(
                                 .fillMaxHeight()
                         )
 
-                        // Center Spacer keeping the 3D Hero unobstructed + drag-to-rotate + Realm badge near feet
+                        // Center Spacer keeping the 3D Hero unobstructed + drag-to-rotate + Pose preview & Realm badge near feet
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -300,12 +304,24 @@ fun MainMenuScreen(
                                 },
                             contentAlignment = Alignment.BottomCenter
                         ) {
-                            ActiveRealmPill(
-                                activeWorld = activeWorld,
-                                draftName = worldName,
-                                selectedMode = selectedLobbyMode,
-                                onClick = { launchPrimaryAction() }
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                HeroPoseCyclePill(
+                                    poseLabel = LobbyHeroGLRenderer.POSE_LABELS[previewPoseIndex],
+                                    accent = selectedLobbyMode.accent,
+                                    onCycle = {
+                                        previewPoseIndex = (previewPoseIndex + 1) % LobbyHeroGLRenderer.POSE_LABELS.size
+                                    }
+                                )
+                                ActiveRealmPill(
+                                    activeWorld = activeWorld,
+                                    draftName = worldName,
+                                    selectedMode = selectedLobbyMode,
+                                    onClick = { launchPrimaryAction() }
+                                )
+                            }
                         }
 
                         // Right Side: Scrollable Mode Options, Create World Tile & Saved Worlds (No outer box)
@@ -365,12 +381,24 @@ fun MainMenuScreen(
                             .fillMaxWidth(),
                         contentAlignment = Alignment.BottomCenter
                     ) {
-                        ActiveRealmPill(
-                            activeWorld = activeWorld,
-                            draftName = worldName,
-                            selectedMode = selectedLobbyMode,
-                            onClick = { launchPrimaryAction() }
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            HeroPoseCyclePill(
+                                poseLabel = LobbyHeroGLRenderer.POSE_LABELS[previewPoseIndex],
+                                accent = selectedLobbyMode.accent,
+                                onCycle = {
+                                    previewPoseIndex = (previewPoseIndex + 1) % LobbyHeroGLRenderer.POSE_LABELS.size
+                                }
+                            )
+                            ActiveRealmPill(
+                                activeWorld = activeWorld,
+                                draftName = worldName,
+                                selectedMode = selectedLobbyMode,
+                                onClick = { launchPrimaryAction() }
+                            )
+                        }
                     }
 
                     Row(
@@ -977,6 +1005,41 @@ private fun LobbyRightOptionsAndWorldsPanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HeroPoseCyclePill(
+    poseLabel: String,
+    accent: Color,
+    onCycle: () -> Unit
+) {
+    Surface(
+        color = Color(0xC8090F1A),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .clickable(onClick = onCycle)
+            .testTag("lobby_pose_cycle_btn")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                Icons.Default.AutoAwesome,
+                contentDescription = "Cycle 3D Hero Animation Pose",
+                tint = accent,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = "ANIM: $poseLabel • Tap",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

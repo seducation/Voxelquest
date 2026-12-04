@@ -171,6 +171,16 @@ object TextureAtlasGenerator {
                     41 -> if (py in 4..11 && px in 5..10) 0xFFF43F5E.toInt() else 0xFF1E1B4B.toInt()
                     // 42: Core Bedrock
                     42 -> shade(0xFF1E293B.toInt(), (n % 32) - 16)
+                    // 43: Timber Ladder (vertical rails + horizontal rungs with alpha gaps)
+                    43 -> {
+                        val rail = px == 2 || px == 3 || px == 12 || px == 13
+                        val rung = (py in 2..3 || py in 6..7 || py in 10..11 || py in 14..15) && px in 2..13
+                        when {
+                            rail -> shade(0xFF7C4E26.toInt(), (n % 12) - 6)
+                            rung -> shade(0xFFB6834C.toInt(), (n % 12) - 6)
+                            else -> 0x00000000
+                        }
+                    }
                     else -> 0xFFFF00FF.toInt()
                 }
                 bmp.setPixel(ox + px, oy + py, color)

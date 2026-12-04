@@ -3,8 +3,11 @@ package com.example.render
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import com.example.game.HeroAnimState
+import com.example.game.PlayerStance
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -14,6 +17,11 @@ class LobbyHeroGLRenderer : GLSurfaceView.Renderer {
     @Volatile var armorColorHex: Long = 0xFF334155L
     @Volatile var accentColorHex: Long = 0xFF38BDF8L
     @Volatile var weaponColorHex: Long = 0xFF22D3EEL
+    @Volatile var previewPoseIndex: Int = 0
+
+    companion object {
+        val POSE_LABELS = listOf("IDLE", "SPRINT", "JUMP", "CROUCH", "CRAWL", "CLIMB", "SWIM", "CHEER")
+    }
 
     private val entityRenderer = EntityRenderer()
     private val projMatrix = FloatArray(16)
@@ -94,21 +102,94 @@ class LobbyHeroGLRenderer : GLSurfaceView.Renderer {
         drawVoxelPine(vpMatrix, 3.6f, -0.5f, -5.2f, 1.15f)
         drawVoxelPine(vpMatrix, 2.3f, -0.5f, -7.8f, 0.9f)
 
-        // 2. Centered Interactive 3D Voxel Knight
-        val swayYaw = userYawDeg + sin(elapsed * 0.7f) * 8f
+        // 2. Centered Interactive 3D Voxel Knight with Preview Pose Animations
+        val pose = previewPoseIndex.coerceIn(0, POSE_LABELS.lastIndex)
+        val swayYaw = userYawDeg + sin(elapsed * 0.7f) * (if (pose == 5) 3f else 8f)
+        var heroY = 0.05f
+        var walkAmt = 0.08f
+        var swingAmt = 0f
+        var heroState = HeroAnimState()
+
+        when (pose) {
+            1 -> { // SPRINT
+                walkAmt = 1.32f
+                heroState = HeroAnimState(isSprinting = true)
+            }
+            2 -> { // JUMP & LAND
+                val cycle = (elapsed * 1.15f) % 1f
+                if (cycle < 0.72f) {
+                    val t = cycle / 0.72f
+                    heroY = 0.05f + sin(t * PI.toFloat()) * 0.68f
+                    heroState = HeroAnimState(
+                        isAirborne = true,
+                        airBlend = 1f,
+                        verticalVelocity = cos(t * PI.toFloat()) * 7.8f
+                    )
+                } else {
+                    val lt = (cycle - 0.72f) / 0.28f
+                    heroState = HeroAnimState(landSquash = sin(lt * PI.toFloat()))
+                }
+            }
+            3 -> { // CROUCH
+                walkAmt = 0.55f
+                heroState = HeroAnimState(stance = PlayerStance.CROUCHING, crouchBlend = 1f)
+            }
+            4 -> { // LYING / CRAWL
+                walkAmt = 0.90f
+                heroState = HeroAnimState(stance = PlayerStance.LYING, proneBlend = 1f)
+            }
+            5 -> { // CLIMB + Wooden Ladder Prop
+                heroY = 0.16f + sin(elapsed * 2.4f) * 0.07f
+                heroState = HeroAnimState(
+                    isClimbing = true,
+                    climbBlend = 1f,
+                    climbAmount = 1f,
+                    climbPhase = elapsed * 5.2f
+                )
+                val rad = Math.toRadians(swayYaw.toDouble()).toFloat()
+                val ladX = sin(rad) * 0.44f
+                val ladZ = cos(rad) * 0.44f
+                val sideX = cos(rad) * 0.34f
+                val sideZ = -sin(rad) * 0.34f
+                entityRenderer.drawSolidCube(vpMatrix, ladX - sideX, 0.98f, ladZ - sideZ, 0.09f, 1.90f, 0.09f, 0xFF78350FL, 0.95f, swayYaw)
+                entityRenderer.drawSolidCube(vpMatrix, ladX + sideX, 0.98f, ladZ + sideZ, 0.09f, 1.90f, 0.09f, 0xFF78350FL, 0.95f, swayYaw)
+                for (r in 0..4) {
+                    entityRenderer.drawSolidCube(vpMatrix, ladX, 0.28f + r * 0.36f, ladZ, 0.68f, 0.07f, 0.07f, 0xFFB45309L, 0.95f, swayYaw)
+                }
+            }
+            6 -> { // SWIM
+                heroY = 0.36f
+                walkAmt = 1.0f
+                heroState = HeroAnimState(isSwimming = true, swimBlend = 1f)
+            }
+            7 -> { // CHEER / ATTACK
+                val cycle = (elapsed * 0.7f) % 2f
+                if (cycle < 1f) {
+                    swingAmt = sin(cycle * PI.toFloat())
+                } else {
+                    val emT = cycle - 1f
+                    heroState = HeroAnimState(
+                        emoteProgress = emT,
+                        emoteType = ((elapsed * 0.35f).toInt()) % 2
+                    )
+                }
+            }
+        }
+
         entityRenderer.drawVoxelHero(
             vp = vpMatrix,
             x = 0f,
-            y = 0.05f,
+            y = heroY,
             z = 0f,
             yawDeg = swayYaw,
             animTime = elapsed,
-            walkAmount = 0.08f,
-            swingProgress = 0f,
+            walkAmount = walkAmt,
+            swingProgress = swingAmt,
             armorColor = armorColorHex,
             accentColor = accentColorHex,
             weaponColor = weaponColorHex,
-            lightLevel = 1.0f
+            lightLevel = 1.0f,
+            hero = heroState
         )
 
         // 3. Drifting ambient snow & Aether embers

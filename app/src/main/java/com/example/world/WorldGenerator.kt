@@ -238,10 +238,15 @@ class WorldGenerator(val seed: Long) {
                     if (abs(dx) == 2 && wz == d.centerZ - 14) {
                         chunk.setBlock(lx, topGateY + 1, lz, BlockType.TORCH_BLOCK)
                     }
-                    // Step-down staircase inside entrance shaft
+                    // Step-down staircase & ladder shaft inside entrance
                     if (dx == 0 && wz in (d.centerZ - 13)..(d.centerZ - 11)) {
                         val stepY = floorY + (wz - (d.centerZ - 13)) * 2
                         chunk.setBlock(lx, stepY.coerceAtMost(surfaceAtEntrance), lz, d.wallBlock)
+                    }
+                    if (dx == 1 && wz == d.centerZ - 13) {
+                        for (ly in (floorY + 1)..surfaceAtEntrance) {
+                            chunk.setBlock(lx, ly, lz, BlockType.LADDER)
+                        }
                     }
                 }
 

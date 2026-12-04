@@ -156,8 +156,22 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 if (netAccum >= 0.12f) {
                     netAccum = 0f
                     if (multiplayerState.value.isConnected) {
-                        val held = sim.hudState.value.hotbar.getOrNull(sim.hudState.value.selectedSlot)?.item?.displayName ?: "Hand"
-                        multiplayerEngine.broadcastPlayerMove(sim.px, sim.py, sim.pz, sim.yawDeg, held)
+                        val hudNow = sim.hudState.value
+                        val held = hudNow.hotbar.getOrNull(hudNow.selectedSlot)?.item?.displayName ?: "Hand"
+                        multiplayerEngine.broadcastPlayerMove(
+                            x = sim.px,
+                            y = sim.py,
+                            z = sim.pz,
+                            yaw = sim.yawDeg,
+                            heldItem = held,
+                            stance = sim.stance,
+                            isClimbing = sim.isClimbing,
+                            isSwimming = sim.inWater,
+                            isFlying = sim.isFlying,
+                            isSprinting = sim.isSprinting,
+                            isAirborne = !sim.onGround && !sim.isClimbing && !sim.inWater && !sim.isFlying,
+                            vy = sim.vy
+                        )
                     }
                 }
 
@@ -298,6 +312,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             android.view.KeyEvent.KEYCODE_D -> sim.inputStrafe = 1f
             android.view.KeyEvent.KEYCODE_SPACE -> sim.inputJumpHeld = true
             android.view.KeyEvent.KEYCODE_SHIFT_LEFT, android.view.KeyEvent.KEYCODE_SHIFT_RIGHT -> sim.toggleSprint()
+            android.view.KeyEvent.KEYCODE_C -> sim.toggleCrouch()
+            android.view.KeyEvent.KEYCODE_Z, android.view.KeyEvent.KEYCODE_X -> sim.toggleLying()
+            android.view.KeyEvent.KEYCODE_Q -> sim.toggleWallClimb()
+            android.view.KeyEvent.KEYCODE_V -> sim.toggleCameraView()
+            android.view.KeyEvent.KEYCODE_F -> sim.triggerEmote()
             android.view.KeyEvent.KEYCODE_E -> sim.setModal(
                 if (sim.hudState.value.activeModal == ActiveModal.INVENTORY) ActiveModal.NONE else ActiveModal.INVENTORY
             )

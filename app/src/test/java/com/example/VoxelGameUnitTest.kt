@@ -2,10 +2,12 @@ package com.example
 
 import com.example.audio.SoundEngine
 import com.example.data.GameMode
+import com.example.data.GameSettings
 import com.example.game.CraftingSystem
 import com.example.game.GameSimulation
 import com.example.game.InventorySlot
 import com.example.game.ItemRegistry
+import com.example.game.PlayerStance
 import com.example.data.HudLayoutConfig
 import com.example.data.HudPosition
 import com.example.render.ChunkMeshBuilder
@@ -112,7 +114,11 @@ class VoxelGameUnitTest {
         val outOfBounds = HudLayoutConfig(
             dpad = HudPosition(-0.5f, 1.8f, 0.2f),
             minimap = HudPosition(2.0f, -0.2f, 2.5f),
-            topMenu = HudPosition(1.4f, -0.3f, 3.0f)
+            topMenu = HudPosition(1.4f, -0.3f, 3.0f),
+            crouch = HudPosition(-0.1f, 1.2f, 0.4f),
+            lie = HudPosition(1.3f, -0.4f, 2.0f),
+            climb = HudPosition(-0.2f, 1.5f, 0.5f),
+            emote = HudPosition(1.8f, 1.9f, 2.2f)
         ).clamped()
         assertEquals(0f, outOfBounds.dpad.xFrac, 0.001f)
         assertEquals(1f, outOfBounds.dpad.yFrac, 0.001f)
@@ -123,6 +129,10 @@ class VoxelGameUnitTest {
         assertEquals(1f, outOfBounds.topMenu.xFrac, 0.001f)
         assertEquals(0f, outOfBounds.topMenu.yFrac, 0.001f)
         assertEquals(1.65f, outOfBounds.topMenu.scale, 0.001f)
+        assertEquals(0f, outOfBounds.crouch.xFrac, 0.001f)
+        assertEquals(1f, outOfBounds.lie.xFrac, 0.001f)
+        assertEquals(0.65f, outOfBounds.climb.scale, 0.001f)
+        assertEquals(1.65f, outOfBounds.emote.scale, 0.001f)
     }
 
     @Test
@@ -177,5 +187,114 @@ class VoxelGameUnitTest {
             assertEquals("Expected air at head for seed $seed", BlockType.AIR, mgr.getBlock(bx, by + 1, bz))
             assertEquals("Expected air above head for seed $seed", BlockType.AIR, mgr.getBlock(bx, by + 2, bz))
         }
+    }
+
+    private fun createTestSimulation(seed: Long = 409281L): GameSimulation {
+        val mgr = WorldManager("anim_test_$seed", seed = seed)
+        val sound = SoundEngine().apply { sfxEnabled = false; musicEnabled = false }
+        return GameSimulation(
+            worldId = "anim_test_$seed",
+            worldName = "Anim Test",
+            worldManager = mgr,
+            soundEngine = sound,
+            initialMode = GameMode.SURVIVAL,
+            initialX = 0.5f,
+            initialY = -1f,
+            initialZ = 0.5f,
+            initialYaw = 0f,
+            initialPitch = 0f,
+            initialHealth = 20f,
+            initialHunger = 20f,
+            initialTime = 0.25f,
+            initialInventory = MutableList(36) { null },
+            initialChest = List(18) { null },
+            initialDefeatedBosses = emptySet()
+        )
+    }
+
+    @Test
+    fun crouchAndLyingAdjustStanceAndRespectLowCeiling() {
+        val sim = createTestSimulation(409281L)
+        val settings = GameSettings()
+        assertEquals(PlayerStance.STANDING, sim.hudState.value.stance)
+        val standCamY = sim.buildRenderSnapshot(settings).camY
+
+        sim.toggleCrouch()
+        assertEquals(PlayerStance.CROUCHING, sim.hudState.value.stance)
+        repeat(15) { sim.step(0.03f, settings) }
+        val crouchSnap = sim.buildRenderSnapshot(settings)
+        assertTrue(crouchSnap.heroAnim.crouchBlend > 0.6f)
+        assertTrue(crouchSnap.camY < standCamY - 0.2f)
+
+        sim.toggleLying()
+        assertEquals(PlayerStance.LYING, sim.hudState.value.stance)
+        repeat(15) { sim.step(0.03f, settings) }
+        val proneSnap = sim.buildRenderSnapshot(settings)
+        assertTrue(proneSnap.heroAnim.proneBlend > 0.6f)
+        assertTrue(proneSnap.camY < crouchSnap.camY - 0.3f)
+
+        // Place a solid low-tunnel ceiling 1 block above player's feet -> cannot crouch or stand up
+        val bx = kotlin.math.floor(sim.px).toInt()
+        val by = kotlin.math.floor(sim.py).toInt()
+        val bz = kotlin.math.floor(sim.pz).toInt()
+        sim.worldManager.setBlock(bx, by + 1, bz, BlockType.STONE)
+        sim.toggleCrouch()
+        assertEquals(PlayerStance.LYING, sim.hudState.value.stance)
+        sim.requestStance(PlayerStance.STANDING)
+        assertEquals(PlayerStance.LYING, sim.hudState.value.stance)
+    }
+
+    @Test
+    fun ladderBlockEngagesClimbingAndUpdatesClimbAnimation() {
+        val sim = createTestSimulation(123456L)
+        val settings = GameSettings()
+        val bx = kotlin.math.floor(sim.px).toInt()
+        val by = kotlin.math.floor(sim.py).toInt()
+        val bz = kotlin.math.floor(sim.pz).toInt()
+
+        for (dy in 0..4) {
+            sim.worldManager.setBlock(bx, by + dy, bz, BlockType.LADDER)
+        }
+        val startY = sim.py
+        sim.inputJumpHeld = true
+        repeat(20) { sim.step(0.03f, settings) }
+
+        val snap = sim.buildRenderSnapshot(settings)
+        assertTrue("Expected climbing to be active", sim.hudState.value.isClimbing)
+        assertTrue("Expected player to climb upward on ladder", sim.py > startY + 0.5f)
+        assertTrue("Expected climbBlend > 0.5", snap.heroAnim.climbBlend > 0.5f)
+        assertTrue("Expected climbPhase to advance", snap.heroAnim.climbPhase > 0.5f)
+    }
+
+    @Test
+    fun jumpLandingAndEmoteUpdateHeroAnimSnapshot() {
+        val sim = createTestSimulation(987654L)
+        val settings = GameSettings()
+        // Settle onto ground first
+        repeat(10) { sim.step(0.03f, settings) }
+
+        sim.inputJumpHeld = true
+        sim.step(0.03f, settings)
+        sim.inputJumpHeld = false
+        repeat(5) { sim.step(0.03f, settings) }
+
+        val airSnap = sim.buildRenderSnapshot(settings)
+        assertTrue("Expected airborne state during jump", airSnap.heroAnim.isAirborne)
+        assertTrue("Expected airBlend > 0.2", airSnap.heroAnim.airBlend > 0.2f)
+
+        // Step until player lands back on ground and verify landing squash
+        var sawLandSquash = false
+        repeat(45) {
+            sim.step(0.03f, settings)
+            if (sim.buildRenderSnapshot(settings).heroAnim.landSquash > 0.05f) {
+                sawLandSquash = true
+            }
+        }
+        assertTrue("Expected landing squash animation after jump", sawLandSquash)
+
+        sim.triggerEmote()
+        val emoteSnap = sim.buildRenderSnapshot(settings)
+        assertTrue(sim.hudState.value.isEmoting)
+        assertTrue(emoteSnap.heroAnim.emoteProgress > 0.5f)
     }
 }

@@ -171,6 +171,7 @@ object ChunkMeshBuilder {
         if (neighbor == BlockType.AIR) return true
         if (self.isLiquid && neighbor.isLiquid) return false
         if (self == BlockType.GLASS && neighbor == BlockType.GLASS) return false
+        if (self == BlockType.LADDER && neighbor == BlockType.LADDER) return false
         return neighbor.isTransparent
     }
 

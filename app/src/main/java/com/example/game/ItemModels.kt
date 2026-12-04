@@ -52,6 +52,7 @@ object ItemRegistry {
     val FURNACE = blockItem(BlockType.FURNACE, 0xFF64748B)
     val CHEST = blockItem(BlockType.CHEST, 0xFF9C6631)
     val TORCH = blockItem(BlockType.TORCH_BLOCK, 0xFFFDE047)
+    val LADDER = blockItem(BlockType.LADDER, 0xFFB6834C)
     val OBSIDIAN = blockItem(BlockType.OBSIDIAN, 0xFF4C1D95, ItemRarity.UNCOMMON)
     val SNOW_GRASS = blockItem(BlockType.SNOW_GRASS, 0xFFF1F5F9)
     val ICE = blockItem(BlockType.ICE, 0xFF7DD3FC)
@@ -124,7 +125,7 @@ object ItemRegistry {
     val ALL_ITEMS: List<GameItem> by lazy {
         listOf(
             GRASS, DIRT, STONE, SAND, GRAVEL, WOOD_LOG, LEAVES, PLANKS, GLASS, BRICKS,
-            CRAFTING_TABLE, FURNACE, CHEST, TORCH, OBSIDIAN, SNOW_GRASS, ICE,
+            CRAFTING_TABLE, FURNACE, CHEST, TORCH, LADDER, OBSIDIAN, SNOW_GRASS, ICE,
             ANCIENT_BRICK, VOLCANIC_ROCK, FROST_STONE, DARK_BRICK, PRISMARINE_BRICK, MOSSY_BRICK, VOID_STONE,
             STICK, COAL, RAW_IRON, IRON_INGOT, RAW_GOLD, GOLD_INGOT, DIAMOND, AETHER_CRYSTAL, BONE, WOOL,
             APPLE, RAW_MEAT, COOKED_STEAK, GOLDEN_APPLE,

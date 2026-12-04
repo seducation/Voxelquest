@@ -28,6 +28,7 @@ class WorldRepository(
                 InventorySlot(ItemRegistry.WOOD_PICKAXE, 1),
                 InventorySlot(ItemRegistry.WOOD_SWORD, 1),
                 InventorySlot(ItemRegistry.TORCH, 12),
+                InventorySlot(ItemRegistry.LADDER, 12),
                 InventorySlot(ItemRegistry.APPLE, 4),
                 InventorySlot(ItemRegistry.PLANKS, 16)
             )
@@ -39,7 +40,7 @@ class WorldRepository(
                 InventorySlot(ItemRegistry.STONE, 64),
                 InventorySlot(ItemRegistry.PLANKS, 64),
                 InventorySlot(ItemRegistry.GLASS, 64),
-                InventorySlot(ItemRegistry.BRICKS, 64),
+                InventorySlot(ItemRegistry.LADDER, 64),
                 InventorySlot(ItemRegistry.TORCH, 64),
                 InventorySlot(ItemRegistry.CRAFTING_TABLE, 16)
             )

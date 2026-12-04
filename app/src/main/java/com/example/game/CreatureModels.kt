@@ -73,6 +73,35 @@ data class DroppedItemEntity(
     var age: Float = 0f
 )
 
+enum class PlayerStance(val label: String) {
+    STANDING("STAND"),
+    CROUCHING("CROUCH"),
+    LYING("LIE")
+}
+
+data class HeroAnimState(
+    val stance: PlayerStance = PlayerStance.STANDING,
+    val isSprinting: Boolean = false,
+    val isClimbing: Boolean = false,
+    val isSwimming: Boolean = false,
+    val isFlying: Boolean = false,
+    val isAirborne: Boolean = false,
+    val verticalVelocity: Float = 0f,
+    val climbAmount: Float = 0f,
+    val climbPhase: Float = 0f,
+    val crouchBlend: Float = 0f,
+    val proneBlend: Float = 0f,
+    val climbBlend: Float = 0f,
+    val swimBlend: Float = 0f,
+    val airBlend: Float = 0f,
+    val flyBlend: Float = 0f,
+    val landSquash: Float = 0f,
+    val hurtRecoil: Float = 0f,
+    val useProgress: Float = 0f,
+    val emoteProgress: Float = 0f,
+    val emoteType: Int = 0
+)
+
 data class RemotePlayerAvatar(
     val id: String,
     val name: String,
@@ -82,5 +111,13 @@ data class RemotePlayerAvatar(
     var yaw: Float,
     val colorHex: Long,
     var heldItemName: String,
-    var isMoving: Boolean = false
+    var isMoving: Boolean = false,
+    var stance: PlayerStance = PlayerStance.STANDING,
+    var isClimbing: Boolean = false,
+    var isSwimming: Boolean = false,
+    var isFlying: Boolean = false,
+    var isSprinting: Boolean = false,
+    var isAirborne: Boolean = false,
+    var vy: Float = 0f,
+    var swingProgress: Float = 0f
 )

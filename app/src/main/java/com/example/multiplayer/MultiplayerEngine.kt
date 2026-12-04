@@ -1,5 +1,6 @@
 package com.example.multiplayer
 
+import com.example.game.PlayerStance
 import com.example.game.RemotePlayerAvatar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -182,7 +183,20 @@ class MultiplayerEngine(private val localPlayerName: String = "Explorer") {
         }
     }
 
-    fun broadcastPlayerMove(x: Float, y: Float, z: Float, yaw: Float, heldItem: String) {
+    fun broadcastPlayerMove(
+        x: Float,
+        y: Float,
+        z: Float,
+        yaw: Float,
+        heldItem: String,
+        stance: PlayerStance = PlayerStance.STANDING,
+        isClimbing: Boolean = false,
+        isSwimming: Boolean = false,
+        isFlying: Boolean = false,
+        isSprinting: Boolean = false,
+        isAirborne: Boolean = false,
+        vy: Float = 0f
+    ) {
         val json = JSONObject().apply {
             put("type", "move")
             put("id", localPlayerName)
@@ -191,6 +205,13 @@ class MultiplayerEngine(private val localPlayerName: String = "Explorer") {
             put("z", z.toDouble())
             put("yaw", yaw.toDouble())
             put("held", heldItem)
+            put("stance", stance.name)
+            put("climb", isClimbing)
+            put("swim", isSwimming)
+            put("fly", isFlying)
+            put("sprint", isSprinting)
+            put("air", isAirborne)
+            put("vy", vy.toDouble())
         }.toString()
         sendPacket(json)
     }
@@ -243,12 +264,44 @@ class MultiplayerEngine(private val localPlayerName: String = "Explorer") {
                         val z = obj.getDouble("z").toFloat()
                         val yaw = obj.getDouble("yaw").toFloat()
                         val held = obj.optString("held", "Pickaxe")
+                        val stanceName = obj.optString("stance", PlayerStance.STANDING.name)
+                        val stanceVal = runCatching { PlayerStance.valueOf(stanceName) }.getOrDefault(PlayerStance.STANDING)
+                        val climb = obj.optBoolean("climb", false)
+                        val swim = obj.optBoolean("swim", false)
+                        val fly = obj.optBoolean("fly", false)
+                        val sprint = obj.optBoolean("sprint", false)
+                        val air = obj.optBoolean("air", false)
+                        val rVy = obj.optDouble("vy", 0.0).toFloat()
                         if (existing != null) {
                             existing.x = x; existing.y = y; existing.z = z; existing.yaw = yaw
                             existing.heldItemName = held; existing.isMoving = true
+                            existing.stance = stanceVal
+                            existing.isClimbing = climb
+                            existing.isSwimming = swim
+                            existing.isFlying = fly
+                            existing.isSprinting = sprint
+                            existing.isAirborne = air
+                            existing.vy = rVy
                         } else {
                             remotePlayers.add(
-                                RemotePlayerAvatar(id, id, x, y, z, yaw, 0xFF34D399L, held, true)
+                                RemotePlayerAvatar(
+                                    id = id,
+                                    name = id,
+                                    x = x,
+                                    y = y,
+                                    z = z,
+                                    yaw = yaw,
+                                    colorHex = 0xFF34D399L,
+                                    heldItemName = held,
+                                    isMoving = true,
+                                    stance = stanceVal,
+                                    isClimbing = climb,
+                                    isSwimming = swim,
+                                    isFlying = fly,
+                                    isSprinting = sprint,
+                                    isAirborne = air,
+                                    vy = rVy
+                                )
                             )
                         }
                     }

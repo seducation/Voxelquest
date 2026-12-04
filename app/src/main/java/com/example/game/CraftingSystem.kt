@@ -23,6 +23,7 @@ object CraftingSystem {
         CraftingRecipe("sticks", ItemRegistry.STICK, 4, listOf(CraftingIngredient(ItemRegistry.PLANKS, 2))),
         CraftingRecipe("workbench", ItemRegistry.CRAFTING_TABLE, 1, listOf(CraftingIngredient(ItemRegistry.PLANKS, 4))),
         CraftingRecipe("torch", ItemRegistry.TORCH, 4, listOf(CraftingIngredient(ItemRegistry.COAL, 1), CraftingIngredient(ItemRegistry.STICK, 1))),
+        CraftingRecipe("ladder", ItemRegistry.LADDER, 3, listOf(CraftingIngredient(ItemRegistry.STICK, 4))),
         CraftingRecipe("furnace", ItemRegistry.FURNACE, 1, listOf(CraftingIngredient(ItemRegistry.STONE, 8)), requiresWorkbench = true),
         CraftingRecipe("chest", ItemRegistry.CHEST, 1, listOf(CraftingIngredient(ItemRegistry.PLANKS, 8)), requiresWorkbench = true),
         CraftingRecipe("wood_pick", ItemRegistry.WOOD_PICKAXE, 1, listOf(CraftingIngredient(ItemRegistry.PLANKS, 3), CraftingIngredient(ItemRegistry.STICK, 2)), requiresWorkbench = true),

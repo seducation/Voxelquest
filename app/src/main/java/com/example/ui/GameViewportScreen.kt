@@ -32,23 +32,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AirlineSeatFlat
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Backpack
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Construction
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Stairs
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -100,6 +106,7 @@ import com.example.game.GameSimulation
 import com.example.game.HudState
 import com.example.game.MinimapBlipKind
 import com.example.game.MinimapSnapshot
+import com.example.game.PlayerStance
 import com.example.multiplayer.ChatMessage
 import com.example.multiplayer.MultiplayerEngine
 import com.example.multiplayer.MultiplayerState
@@ -118,6 +125,10 @@ private enum class HudSlotId(val label: String) {
     MENU("MENU"),
     MAP("MAP"),
     JOYSTICK("JOYSTICK"),
+    CROUCH("CROUCH"),
+    LIE("LIE"),
+    CLIMB("CLIMB"),
+    EMOTE("WAVE"),
     RUN("RUN"),
     JUMP("JUMP"),
     HIT("HIT"),
@@ -129,6 +140,10 @@ private fun HudLayoutConfig.getSlot(id: HudSlotId): HudPosition = when (id) {
     HudSlotId.MENU -> topMenu
     HudSlotId.MAP -> minimap
     HudSlotId.JOYSTICK -> dpad
+    HudSlotId.CROUCH -> crouch
+    HudSlotId.LIE -> lie
+    HudSlotId.CLIMB -> climb
+    HudSlotId.EMOTE -> emote
     HudSlotId.RUN -> sprint
     HudSlotId.JUMP -> jumpFly
     HudSlotId.HIT -> mineHit
@@ -140,6 +155,10 @@ private fun HudLayoutConfig.withSlot(id: HudSlotId, pos: HudPosition): HudLayout
     HudSlotId.MENU -> copy(topMenu = pos.clamped())
     HudSlotId.MAP -> copy(minimap = pos.clamped())
     HudSlotId.JOYSTICK -> copy(dpad = pos.clamped())
+    HudSlotId.CROUCH -> copy(crouch = pos.clamped())
+    HudSlotId.LIE -> copy(lie = pos.clamped())
+    HudSlotId.CLIMB -> copy(climb = pos.clamped())
+    HudSlotId.EMOTE -> copy(emote = pos.clamped())
     HudSlotId.RUN -> copy(sprint = pos.clamped())
     HudSlotId.JUMP -> copy(jumpFly = pos.clamped())
     HudSlotId.HIT -> copy(mineHit = pos.clamped())
@@ -460,6 +479,16 @@ fun GameViewportScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    HudIconButton(
+                        if (hud.isThirdPerson) Icons.Default.Visibility else Icons.Default.Person,
+                        "Toggle 1P or 3P Camera",
+                        if (hud.isThirdPerson) VoxelCyan else Color.White,
+                        "hud_camera_btn",
+                        btnSize,
+                        iconSize
+                    ) {
+                        sim.toggleCameraView()
+                    }
                     HudIconButton(Icons.Default.Backpack, "Inventory", VoxelEmerald, "hud_inv_btn", btnSize, iconSize) {
                         sim.setModal(ActiveModal.INVENTORY)
                     }
@@ -510,6 +539,102 @@ fun GameViewportScreen(
                     onMoveChange = { strafe, forward, locked ->
                         sim.setJoystickInput(strafe, forward, locked)
                     }
+                )
+            }
+
+            // 5b. Separate Movable & Resizable Crouch Button
+            DraggableHudSlot(
+                position = draftLayout.crouch,
+                isEditing = isEditingHud,
+                isSelected = selectedEditSlot == HudSlotId.CROUCH,
+                label = "CROUCH",
+                containerWidthPx = containerWidthPx,
+                containerHeightPx = containerHeightPx,
+                onSelect = { selectedEditSlot = HudSlotId.CROUCH },
+                onUpdatePosition = { pos -> draftLayout = draftLayout.copy(crouch = pos) },
+                onCommit = { onUpdateSettings { it.copy(hudLayout = draftLayout) } }
+            ) {
+                StanceToggleButton(
+                    icon = Icons.Default.KeyboardArrowDown,
+                    label = "CRCH",
+                    contentDesc = "Toggle Crouch",
+                    active = hud.stance == PlayerStance.CROUCHING,
+                    activeColor = VoxelCyan,
+                    tag = "ctrl_crouch",
+                    buttonSize = (48.dp * draftLayout.crouch.scale).coerceIn(36.dp, 76.dp),
+                    onClick = { sim.toggleCrouch() }
+                )
+            }
+
+            // 5c. Separate Movable & Resizable Lie / Prone Button
+            DraggableHudSlot(
+                position = draftLayout.lie,
+                isEditing = isEditingHud,
+                isSelected = selectedEditSlot == HudSlotId.LIE,
+                label = "LIE",
+                containerWidthPx = containerWidthPx,
+                containerHeightPx = containerHeightPx,
+                onSelect = { selectedEditSlot = HudSlotId.LIE },
+                onUpdatePosition = { pos -> draftLayout = draftLayout.copy(lie = pos) },
+                onCommit = { onUpdateSettings { it.copy(hudLayout = draftLayout) } }
+            ) {
+                StanceToggleButton(
+                    icon = Icons.Default.AirlineSeatFlat,
+                    label = "LIE",
+                    contentDesc = "Toggle Lying Down",
+                    active = hud.stance == PlayerStance.LYING,
+                    activeColor = VoxelEmerald,
+                    tag = "ctrl_lie",
+                    buttonSize = (48.dp * draftLayout.lie.scale).coerceIn(36.dp, 76.dp),
+                    onClick = { sim.toggleLying() }
+                )
+            }
+
+            // 5d. Separate Movable & Resizable Climb Button
+            DraggableHudSlot(
+                position = draftLayout.climb,
+                isEditing = isEditingHud,
+                isSelected = selectedEditSlot == HudSlotId.CLIMB,
+                label = "CLIMB",
+                containerWidthPx = containerWidthPx,
+                containerHeightPx = containerHeightPx,
+                onSelect = { selectedEditSlot = HudSlotId.CLIMB },
+                onUpdatePosition = { pos -> draftLayout = draftLayout.copy(climb = pos) },
+                onCommit = { onUpdateSettings { it.copy(hudLayout = draftLayout) } }
+            ) {
+                StanceToggleButton(
+                    icon = Icons.Default.Stairs,
+                    label = "CLMB",
+                    contentDesc = "Toggle Wall Climbing",
+                    active = hud.isClimbing || hud.isWallClimbEnabled,
+                    activeColor = VoxelAmber,
+                    tag = "ctrl_climb",
+                    buttonSize = (48.dp * draftLayout.climb.scale).coerceIn(36.dp, 76.dp),
+                    onClick = { sim.toggleWallClimb() }
+                )
+            }
+
+            // 5e. Separate Movable & Resizable Wave Emote Button
+            DraggableHudSlot(
+                position = draftLayout.emote,
+                isEditing = isEditingHud,
+                isSelected = selectedEditSlot == HudSlotId.EMOTE,
+                label = "WAVE",
+                containerWidthPx = containerWidthPx,
+                containerHeightPx = containerHeightPx,
+                onSelect = { selectedEditSlot = HudSlotId.EMOTE },
+                onUpdatePosition = { pos -> draftLayout = draftLayout.copy(emote = pos) },
+                onCommit = { onUpdateSettings { it.copy(hudLayout = draftLayout) } }
+            ) {
+                StanceToggleButton(
+                    icon = Icons.Default.EmojiEmotions,
+                    label = "WAVE",
+                    contentDesc = "Trigger Emote Animation",
+                    active = hud.isEmoting,
+                    activeColor = VoxelViolet,
+                    tag = "ctrl_emote",
+                    buttonSize = (48.dp * draftLayout.emote.scale).coerceIn(36.dp, 76.dp),
+                    onClick = { sim.triggerEmote() }
                 )
             }
 
@@ -1012,6 +1137,22 @@ private fun TacticalCrestStatusCard(hud: HudState) {
                         style = MaterialTheme.typography.labelSmall,
                         color = VoxelAmber
                     )
+                    val stateLabel = when {
+                        hud.isClimbing -> "CLIMB"
+                        hud.stance == PlayerStance.LYING -> "PRONE"
+                        hud.stance == PlayerStance.CROUCHING -> "CROUCH"
+                        hud.isSwimming -> "SWIM"
+                        hud.isFlying -> "FLY"
+                        else -> null
+                    }
+                    if (stateLabel != null) {
+                        Text(
+                            text = "• $stateLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VoxelCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -1196,6 +1337,49 @@ private fun HoldButton(
         ) {
             Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size((buttonSize * 0.37f).coerceIn(12.dp, 28.dp)))
             Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Clip)
+        }
+    }
+}
+
+@Composable
+private fun StanceToggleButton(
+    icon: ImageVector,
+    label: String,
+    contentDesc: String,
+    active: Boolean,
+    activeColor: Color,
+    tag: String,
+    buttonSize: Dp = 48.dp,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = if (active) activeColor else SlateSurface.copy(alpha = 0.85f),
+        shape = CircleShape,
+        border = BorderStroke(1.5.dp, if (active) Color.White else SlateBorder),
+        modifier = Modifier
+            .size(buttonSize)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(tag)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDesc,
+                tint = if (active) Color.Black else Color.White,
+                modifier = Modifier.size((buttonSize * 0.38f).coerceIn(13.dp, 26.dp))
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (active) Color.Black else Color.White,
+                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Clip
+            )
         }
     }
 }

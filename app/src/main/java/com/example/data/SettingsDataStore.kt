@@ -31,7 +31,11 @@ data class HudLayoutConfig(
     val jumpFly: HudPosition = HudPosition(0.97f, 0.54f, 1.0f),
     val minimap: HudPosition = HudPosition(0.99f, 0.02f, 1.0f),
     val topMenu: HudPosition = HudPosition(0.72f, 0.02f, 1.0f),
-    val hotbar: HudPosition = HudPosition(0.50f, 0.98f, 1.0f)
+    val hotbar: HudPosition = HudPosition(0.50f, 0.98f, 1.0f),
+    val crouch: HudPosition = HudPosition(0.20f, 0.66f, 1.0f),
+    val lie: HudPosition = HudPosition(0.03f, 0.48f, 1.0f),
+    val climb: HudPosition = HudPosition(0.83f, 0.67f, 1.0f),
+    val emote: HudPosition = HudPosition(0.76f, 0.46f, 1.0f)
 ) {
     fun clamped(): HudLayoutConfig = HudLayoutConfig(
         dpad = dpad.clamped(),
@@ -41,7 +45,11 @@ data class HudLayoutConfig(
         jumpFly = jumpFly.clamped(),
         minimap = minimap.clamped(),
         topMenu = topMenu.clamped(),
-        hotbar = hotbar.clamped()
+        hotbar = hotbar.clamped(),
+        crouch = crouch.clamped(),
+        lie = lie.clamped(),
+        climb = climb.clamped(),
+        emote = emote.clamped()
     )
 }
 
@@ -85,6 +93,18 @@ class SettingsRepository(private val context: Context) {
     private val KEY_HOTBAR_X = floatPreferencesKey("hud_hotbar_x")
     private val KEY_HOTBAR_Y = floatPreferencesKey("hud_hotbar_y")
     private val KEY_HOTBAR_S = floatPreferencesKey("hud_hotbar_s")
+    private val KEY_CROUCH_X = floatPreferencesKey("hud_crouch_x")
+    private val KEY_CROUCH_Y = floatPreferencesKey("hud_crouch_y")
+    private val KEY_CROUCH_S = floatPreferencesKey("hud_crouch_s")
+    private val KEY_LIE_X = floatPreferencesKey("hud_lie_x")
+    private val KEY_LIE_Y = floatPreferencesKey("hud_lie_y")
+    private val KEY_LIE_S = floatPreferencesKey("hud_lie_s")
+    private val KEY_CLIMB_X = floatPreferencesKey("hud_climb_x")
+    private val KEY_CLIMB_Y = floatPreferencesKey("hud_climb_y")
+    private val KEY_CLIMB_S = floatPreferencesKey("hud_climb_s")
+    private val KEY_EMOTE_X = floatPreferencesKey("hud_emote_x")
+    private val KEY_EMOTE_Y = floatPreferencesKey("hud_emote_y")
+    private val KEY_EMOTE_S = floatPreferencesKey("hud_emote_s")
 
     private fun readSettings(prefs: androidx.datastore.preferences.core.Preferences): GameSettings {
         val defaults = HudLayoutConfig()
@@ -128,6 +148,26 @@ class SettingsRepository(private val context: Context) {
                 prefs[KEY_HOTBAR_X] ?: defaults.hotbar.xFrac,
                 prefs[KEY_HOTBAR_Y] ?: defaults.hotbar.yFrac,
                 prefs[KEY_HOTBAR_S] ?: defaults.hotbar.scale
+            ),
+            crouch = HudPosition(
+                prefs[KEY_CROUCH_X] ?: defaults.crouch.xFrac,
+                prefs[KEY_CROUCH_Y] ?: defaults.crouch.yFrac,
+                prefs[KEY_CROUCH_S] ?: defaults.crouch.scale
+            ),
+            lie = HudPosition(
+                prefs[KEY_LIE_X] ?: defaults.lie.xFrac,
+                prefs[KEY_LIE_Y] ?: defaults.lie.yFrac,
+                prefs[KEY_LIE_S] ?: defaults.lie.scale
+            ),
+            climb = HudPosition(
+                prefs[KEY_CLIMB_X] ?: defaults.climb.xFrac,
+                prefs[KEY_CLIMB_Y] ?: defaults.climb.yFrac,
+                prefs[KEY_CLIMB_S] ?: defaults.climb.scale
+            ),
+            emote = HudPosition(
+                prefs[KEY_EMOTE_X] ?: defaults.emote.xFrac,
+                prefs[KEY_EMOTE_Y] ?: defaults.emote.yFrac,
+                prefs[KEY_EMOTE_S] ?: defaults.emote.scale
             )
         ).clamped()
         return GameSettings(
@@ -177,6 +217,18 @@ class SettingsRepository(private val context: Context) {
             prefs[KEY_HOTBAR_X] = updated.hudLayout.hotbar.xFrac
             prefs[KEY_HOTBAR_Y] = updated.hudLayout.hotbar.yFrac
             prefs[KEY_HOTBAR_S] = updated.hudLayout.hotbar.scale
+            prefs[KEY_CROUCH_X] = updated.hudLayout.crouch.xFrac
+            prefs[KEY_CROUCH_Y] = updated.hudLayout.crouch.yFrac
+            prefs[KEY_CROUCH_S] = updated.hudLayout.crouch.scale
+            prefs[KEY_LIE_X] = updated.hudLayout.lie.xFrac
+            prefs[KEY_LIE_Y] = updated.hudLayout.lie.yFrac
+            prefs[KEY_LIE_S] = updated.hudLayout.lie.scale
+            prefs[KEY_CLIMB_X] = updated.hudLayout.climb.xFrac
+            prefs[KEY_CLIMB_Y] = updated.hudLayout.climb.yFrac
+            prefs[KEY_CLIMB_S] = updated.hudLayout.climb.scale
+            prefs[KEY_EMOTE_X] = updated.hudLayout.emote.xFrac
+            prefs[KEY_EMOTE_Y] = updated.hudLayout.emote.yFrac
+            prefs[KEY_EMOTE_S] = updated.hudLayout.emote.scale
         }
     }
 }
